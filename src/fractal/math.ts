@@ -4,16 +4,42 @@ export interface CameraState {
   pos: Vec3;
   yaw: number;
   pitch: number;
+  roll: number;
   vel: Vec3;
+  yawVel: number;
+  pitchVel: number;
+  boostLevel: number;
 }
 
 export interface FlightInput {
   forward: number;
   right: number;
   up: number;
-  yawDelta: number;
-  pitchDelta: number;
-  boost: boolean;
+  /** Target angular look rate (rad/s) from keys or analog right stick */
+  yawRate: number;
+  pitchRate: number;
+  /** Direct angular impulse (rad) from pointer drag, smoothed over short damping window */
+  pointerYaw: number;
+  pointerPitch: number;
+  /** Smooth zoom/dolly impulse along forward axis (e.g. mouse wheel / trackpad scroll) */
+  dollyImpulse: number;
+  /** Continuous boost intensity 0..1 */
+  boost: number;
+  /** Flight glide smoothness 0 (snappy) .. 1 (ultra-silky inertia) */
+  smoothness?: number;
+}
+
+export function createCameraState(pos: Vec3, yaw: number, pitch: number): CameraState {
+  return {
+    pos: {...pos},
+    yaw,
+    pitch,
+    roll: 0,
+    vel: {x: 0, y: 0, z: 0},
+    yawVel: 0,
+    pitchVel: 0,
+    boostLevel: 0,
+  };
 }
 
 export function clamp(val: number, min: number, max: number): number {
@@ -24,11 +50,24 @@ export function damp(current: number, target: number, lambda: number, dt: number
   return current + (target - current) * (1 - Math.exp(-lambda * dt));
 }
 
+/**
+ * Shortest-path angular damping across the -PI..PI wrap seam.
+ */
+export function dampAngle(current: number, target: number, lambda: number, dt: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * (1 - Math.exp(-lambda * dt));
+}
+
 export function vecLength(v: Vec3): number {
   return Math.hypot(v.x, v.y, v.z);
 }
 
-export function getCameraBasis(yaw: number, pitch: number): {
+export function getCameraBasis(
+  yaw: number,
+  pitch: number,
+  roll = 0,
+): {
   forward: Vec3;
   right: Vec3;
   up: Vec3;
@@ -44,15 +83,32 @@ export function getCameraBasis(yaw: number, pitch: number): {
     y: sinP,
     z: -cosY * cosP,
   };
-  const right: Vec3 = {
+  const baseRight: Vec3 = {
     x: cosY,
     y: 0,
     z: sinY,
   };
-  const up: Vec3 = {
+  const baseUp: Vec3 = {
     x: -sinY * sinP,
     y: cosP,
     z: cosY * sinP,
+  };
+
+  if (Math.abs(roll) < 1e-6) {
+    return {forward, right: baseRight, up: baseUp};
+  }
+
+  const cosR = Math.cos(roll);
+  const sinR = Math.sin(roll);
+  const right: Vec3 = {
+    x: baseRight.x * cosR + baseUp.x * sinR,
+    y: baseRight.y * cosR + baseUp.y * sinR,
+    z: baseRight.z * cosR + baseUp.z * sinR,
+  };
+  const up: Vec3 = {
+    x: baseUp.x * cosR - baseRight.x * sinR,
+    y: baseUp.y * cosR - baseRight.y * sinR,
+    z: baseUp.z * cosR - baseRight.z * sinR,
   };
   return {forward, right, up};
 }
@@ -178,6 +234,36 @@ export function estimateFractalDistance(
   }
 }
 
+/**
+ * Smoothly blends camera toward a target pose (used for Auto-Orbit handoff and smooth camera resets).
+ */
+export function blendCameraTowards(
+  cam: CameraState,
+  target: {pos: Vec3; yaw: number; pitch: number; roll?: number},
+  lambda: number,
+  rawDt: number,
+): CameraState {
+  const dt = Math.min(Math.max(rawDt, 0), 0.05);
+  return {
+    pos: {
+      x: damp(cam.pos.x, target.pos.x, lambda, dt),
+      y: damp(cam.pos.y, target.pos.y, lambda, dt),
+      z: damp(cam.pos.z, target.pos.z, lambda, dt),
+    },
+    yaw: dampAngle(cam.yaw, target.yaw, lambda, dt),
+    pitch: damp(cam.pitch, target.pitch, lambda, dt),
+    roll: damp(cam.roll, target.roll ?? 0, lambda, dt),
+    vel: {
+      x: damp(cam.vel.x, 0, lambda * 1.4, dt),
+      y: damp(cam.vel.y, 0, lambda * 1.4, dt),
+      z: damp(cam.vel.z, 0, lambda * 1.4, dt),
+    },
+    yawVel: damp(cam.yawVel, 0, lambda * 1.6, dt),
+    pitchVel: damp(cam.pitchVel, 0, lambda * 1.6, dt),
+    boostLevel: damp(cam.boostLevel, 0, lambda * 1.6, dt),
+  };
+}
+
 export function stepFlightCamera(
   cam: CameraState,
   input: FlightInput,
@@ -186,23 +272,60 @@ export function stepFlightCamera(
   rawDt: number,
 ): {camera: CameraState; surfaceDistance: number} {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
-  const yaw = cam.yaw + input.yawDelta * dt;
-  const pitch = clamp(cam.pitch + input.pitchDelta * dt, -1.35, 1.35);
+  const smoothness = clamp(input.smoothness ?? 0.65, 0, 1);
 
-  const {forward, right} = getCameraBasis(yaw, pitch);
+  // Higher smoothness lowers damping lambdas for a more weightless, cinematic cinema-drone glide
+  const rotLambda = 16.5 - smoothness * 7.5; // 16.5 (snappy) .. 9.0 (buttery)
+  const accelLambda = 9.5 - smoothness * 4.2; // 9.5 .. 5.3
+  const decelLambda = 7.2 - smoothness * 3.6; // 7.2 .. 3.6
+
+  // Damped angular velocity for buttery stick/arrow turning + silky pointer inertia
+  const yawVel = damp(cam.yawVel, input.yawRate, rotLambda, dt);
+  const pitchVel = damp(cam.pitchVel, input.pitchRate, rotLambda, dt);
+
+  const yaw = cam.yaw + yawVel * dt + input.pointerYaw;
+  const rawPitch = cam.pitch + pitchVel * dt + input.pointerPitch;
+  const pitch = clamp(rawPitch, -1.35, 1.35);
+
+  // Subtle camera roll banking into turns and lateral strafes
+  const turnSignal = clamp(yawVel + (dt > 1e-4 ? input.pointerYaw / dt : 0) * 0.25, -2.5, 2.5);
+  const targetRoll = clamp(-input.right * 0.065 - turnSignal * 0.042, -0.14, 0.14);
+  const roll = damp(cam.roll, targetRoll, 6.2, dt);
+
+  // Smooth boost envelope (0..1) so boost swells organically without jarring speed pops
+  const targetBoost = clamp(input.boost, 0, 1);
+  const boostLevel = damp(cam.boostLevel, targetBoost, 7.0, dt);
+
+  const {forward, right} = getCameraBasis(yaw, pitch, 0);
   const currentDist = Math.max(0.05, estimateFractalDistance(cam.pos, realmId, params));
-  // Speed automatically adapts near intricate fractal surfaces for graceful precision flight
-  const proximityFactor = clamp(currentDist * 1.4, 0.16, 1.35);
-  const moveSpeed = params.speed * proximityFactor * (input.boost ? 2.15 : 1.0);
+  // Speed automatically scales down near intricate fractal surfaces for surgical close-up exploration
+  const proximityFactor = clamp(Math.pow(currentDist, 0.85) * 1.45, 0.15, 1.38);
+  const moveSpeed = params.speed * proximityFactor * (1.0 + boostLevel * 1.25);
 
-  const targetVx = (forward.x * input.forward + right.x * input.right) * moveSpeed;
-  const targetVy = (forward.y * input.forward + input.up * 0.85) * moveSpeed;
-  const targetVz = (forward.z * input.forward + right.z * input.right) * moveSpeed;
+  // Normalize combined input vector when magnitude exceeds 1 so diagonals never fly faster than cardinals
+  let inFwd = input.forward;
+  let inRight = input.right;
+  let inUp = input.up;
+  const inMag = Math.hypot(inFwd, inRight, inUp);
+  if (inMag > 1.0) {
+    inFwd /= inMag;
+    inRight /= inMag;
+    inUp /= inMag;
+  }
 
+  const targetVx = (forward.x * inFwd + right.x * inRight) * moveSpeed;
+  const targetVy = (forward.y * inFwd + inUp * 0.88) * moveSpeed;
+  const targetVz = (forward.z * inFwd + right.z * inRight) * moveSpeed;
+
+  const isAccelerating = inMag > 0.02;
+  const velLambda = isAccelerating ? accelLambda : decelLambda;
+
+  // Apply smooth dolly impulse (e.g., mouse wheel / trackpad scroll) along camera forward vector
+  const dollySpeed = input.dollyImpulse * moveSpeed;
   const vel: Vec3 = {
-    x: damp(cam.vel.x, targetVx, 7.5, dt),
-    y: damp(cam.vel.y, targetVy, 7.5, dt),
-    z: damp(cam.vel.z, targetVz, 7.5, dt),
+    x: damp(cam.vel.x, targetVx, velLambda, dt) + forward.x * dollySpeed,
+    y: damp(cam.vel.y, targetVy, velLambda, dt) + forward.y * dollySpeed,
+    z: damp(cam.vel.z, targetVz, velLambda, dt) + forward.z * dollySpeed,
   };
 
   let nextPos: Vec3 = {
@@ -211,18 +334,27 @@ export function stepFlightCamera(
     z: cam.pos.z + vel.z * dt,
   };
 
-  // Soft bounding sphere keep-in so the user stays within the scenic fractal zone
+  // Soft elastic bounding sphere keep-in so the camera stays within the scenic fractal zone
   const radius = vecLength(nextPos);
   if (radius > 7.5) {
     const k = 7.5 / radius;
     nextPos = {x: nextPos.x * k, y: nextPos.y * k, z: nextPos.z * k};
+    const nx = nextPos.x / 7.5;
+    const ny = nextPos.y / 7.5;
+    const nz = nextPos.z / 7.5;
+    const outward = vel.x * nx + vel.y * ny + vel.z * nz;
+    if (outward > 0) {
+      vel.x -= nx * outward;
+      vel.y -= ny * outward;
+      vel.z -= nz * outward;
+    }
   }
 
-  // Prevent clipping inside solid fractal geometry via gradient repulsion
+  // Silky surface sliding: deflect inward velocity tangent to the fractal surface instead of chattering
   let nextDist = estimateFractalDistance(nextPos, realmId, params);
-  const minClearance = 0.09;
+  const minClearance = 0.095;
   if (nextDist < minClearance) {
-    const eps = 0.015;
+    const eps = 0.014;
     const gx =
       estimateFractalDistance({x: nextPos.x + eps, y: nextPos.y, z: nextPos.z}, realmId, params) -
       estimateFractalDistance({x: nextPos.x - eps, y: nextPos.y, z: nextPos.z}, realmId, params);
@@ -234,21 +366,43 @@ export function stepFlightCamera(
       estimateFractalDistance({x: nextPos.x, y: nextPos.y, z: nextPos.z - eps}, realmId, params);
     const glen = Math.hypot(gx, gy, gz);
     if (glen > 1e-5) {
-      const push = minClearance - nextDist + 0.01;
+      const nx = gx / glen;
+      const ny = gy / glen;
+      const nz = gz / glen;
+      const push = minClearance - nextDist + 0.008;
       nextPos = {
-        x: nextPos.x + (gx / glen) * push,
-        y: nextPos.y + (gy / glen) * push,
-        z: nextPos.z + (gz / glen) * push,
+        x: nextPos.x + nx * push,
+        y: nextPos.y + ny * push,
+        z: nextPos.z + nz * push,
       };
+      // Remove only the inward velocity component so flight slides smoothly along the fractal wall
+      const vn = vel.x * nx + vel.y * ny + vel.z * nz;
+      if (vn < 0) {
+        vel.x -= nx * vn;
+        vel.y -= ny * vn;
+        vel.z -= nz * vn;
+      }
       nextDist = estimateFractalDistance(nextPos, realmId, params);
     } else {
       nextPos = {...cam.pos};
+      vel.x *= 0.5;
+      vel.y *= 0.5;
+      vel.z *= 0.5;
       nextDist = currentDist;
     }
   }
 
   return {
-    camera: {pos: nextPos, yaw, pitch, vel},
+    camera: {
+      pos: nextPos,
+      yaw,
+      pitch,
+      roll,
+      vel,
+      yawVel,
+      pitchVel,
+      boostLevel,
+    },
     surfaceDistance: Math.max(0, nextDist),
   };
 }

@@ -1,11 +1,12 @@
-import {Pause, RotateCcw, Volume2, VolumeX} from 'lucide-react';
+import {Gamepad2, Pause, RotateCcw, Volume2, VolumeX} from 'lucide-react';
 import {formatCoord} from '../fractal/math';
 import type {FractalRealm} from '../fractal/realms';
-import type {CameraTelemetry} from './FractalCanvas';
+import type {CameraTelemetry, GamepadConnectionInfo} from './FractalCanvas';
 
 interface HudChromeProps {
   realm: FractalRealm;
   telemetry: CameraTelemetry;
+  gamepad: GamepadConnectionInfo;
   muted: boolean;
   hudVisible: boolean;
   paused: boolean;
@@ -18,6 +19,7 @@ interface HudChromeProps {
 export function HudChrome({
   realm,
   telemetry,
+  gamepad,
   muted,
   hudVisible,
   paused,
@@ -46,6 +48,17 @@ export function HudChrome({
               <span className="hidden sm:inline text-xs font-mono-tabular text-[#9aa5b8] whitespace-nowrap shrink-0">
                 {realm.formula}
               </span>
+              {gamepad.connected && (
+                <span
+                  data-testid="hud-gamepad-indicator"
+                  title={`Controller connected: ${gamepad.name}`}
+                  aria-label={`Controller connected: ${gamepad.name}`}
+                  className="inline-flex items-center gap-1 text-[11px] font-mono-tabular text-[#e2a854] shrink-0"
+                >
+                  <Gamepad2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden md:inline">Controller</span>
+                </span>
+              )}
             </div>
             <div className="mt-1 hidden sm:flex items-center gap-2 text-[11px] text-[#9aa5b8] font-mono-tabular">
               <span>X {formatCoord(telemetry.x)}</span>

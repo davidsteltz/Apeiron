@@ -1,4 +1,4 @@
-import {ChevronDown, ChevronUp, RotateCcw, Sun} from 'lucide-react';
+import {ChevronDown, ChevronUp, Gamepad2, RotateCcw, Sun} from 'lucide-react';
 import {
   COLOR_PALETTES,
   applyPalettePreset,
@@ -11,8 +11,9 @@ import {
   type FractalRealm,
   type RealmId,
 } from '../fractal/realms';
+import type {FlightSettings, GamepadConnectionInfo} from './FractalCanvas';
 
-export type DockTab = 'realms' | 'shape' | 'environment';
+export type DockTab = 'realms' | 'shape' | 'environment' | 'controls';
 
 interface ControlDockProps {
   activeTab: DockTab;
@@ -27,6 +28,10 @@ interface ControlDockProps {
   environment: EnvironmentSettings;
   onChangeEnvironment: (next: EnvironmentSettings) => void;
   onResetEnvironment: () => void;
+  flightSettings: FlightSettings;
+  onChangeFlightSettings: (next: FlightSettings) => void;
+  onResetFlightSettings: () => void;
+  gamepad: GamepadConnectionInfo;
   autoOrbit: boolean;
   onToggleAutoOrbit: () => void;
 }
@@ -44,6 +49,10 @@ export function ControlDock({
   environment,
   onChangeEnvironment,
   onResetEnvironment,
+  flightSettings,
+  onChangeFlightSettings,
+  onResetFlightSettings,
+  gamepad,
   autoOrbit,
   onToggleAutoOrbit,
 }: ControlDockProps) {
@@ -96,25 +105,25 @@ export function ControlDock({
         {!collapsed && (
           <section
             aria-label="Fractal world controls"
-            className="pointer-events-auto w-full rounded-xl border border-white/12 p-4"
+            className="pointer-events-auto w-full rounded-xl border border-white/12 p-3.5 sm:p-4"
             style={{
               backgroundColor: 'rgba(11, 14, 21, 0.92)',
               boxShadow: '0 18px 48px rgba(0, 0, 0, 0.5)',
             }}
           >
             {/* Segmented Tab Bar & Flight Hint */}
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 pb-3">
               <div
                 role="tablist"
                 aria-label="Control categories"
-                className="flex items-center gap-1 rounded-lg bg-[#090c12] p-1 border border-white/8"
+                className="flex items-center gap-1 rounded-lg bg-[#090c12] p-1 border border-white/8 max-w-full overflow-x-auto"
               >
                 <button
                   type="button"
                   role="tab"
                   aria-selected={activeTab === 'realms'}
                   onClick={() => onSelectTab('realms')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                     activeTab === 'realms'
                       ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
                       : 'text-[#b5bfd1] hover:text-white'
@@ -127,7 +136,7 @@ export function ControlDock({
                   role="tab"
                   aria-selected={activeTab === 'shape'}
                   onClick={() => onSelectTab('shape')}
-                  className={`px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                     activeTab === 'shape'
                       ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
                       : 'text-[#b5bfd1] hover:text-white'
@@ -140,7 +149,7 @@ export function ControlDock({
                   role="tab"
                   aria-selected={activeTab === 'environment'}
                   onClick={() => onSelectTab('environment')}
-                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
                     activeTab === 'environment'
                       ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
                       : 'text-[#b5bfd1] hover:text-white'
@@ -149,10 +158,26 @@ export function ControlDock({
                   <Sun className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Environment</span>
                 </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'controls'}
+                  onClick={() => onSelectTab('controls')}
+                  className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                    activeTab === 'controls'
+                      ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
+                      : 'text-[#b5bfd1] hover:text-white'
+                  }`}
+                >
+                  <Gamepad2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Controls</span>
+                </button>
               </div>
 
-              <div className="hidden sm:block text-[11px] text-[#8f9bb0] font-mono-tabular whitespace-nowrap">
-                WASD Fly · Arrows / Drag Look · Space / C Rise &amp; Dive
+              <div className="hidden lg:block text-[11px] text-[#8f9bb0] font-mono-tabular whitespace-nowrap">
+                {gamepad.connected
+                  ? 'L-Stick Fly · R-Stick Look · LT/RT Dive & Rise · LB/RB Realm'
+                  : 'WASD Fly · Drag Look · Scroll Glide · Space/C Rise & Dive'}
               </div>
             </div>
 
@@ -197,7 +222,7 @@ export function ControlDock({
             {/* Tab 2: Real-Time Mathematical Shape Controls */}
             {activeTab === 'shape' && (
               <div className="mt-3.5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <label className="flex flex-col gap-1.5">
                     <span className="flex items-center justify-between text-xs text-[#c7d0df]">
                       <span className="truncate">{realm.paramLabels.power}</span>
@@ -254,26 +279,6 @@ export function ControlDock({
                       value={params.fog}
                       onChange={(e) =>
                         onChangeParams({...params, fog: Number(e.target.value)})
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Flight Speed</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {params.speed.toFixed(2)}x
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0.4}
-                      max={2.4}
-                      step={0.05}
-                      value={params.speed}
-                      onChange={(e) =>
-                        onChangeParams({...params, speed: Number(e.target.value)})
                       }
                     />
                   </label>
@@ -527,6 +532,173 @@ export function ControlDock({
                       <RotateCcw className="h-3 w-3" aria-hidden="true" />
                       <span>Reset</span>
                     </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Tab 4: Smooth Flight Tuning & Game Controller Support */}
+            {activeTab === 'controls' && (
+              <div className="mt-3.5 space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <label className="flex flex-col gap-1.5">
+                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                      <span>Flight Speed</span>
+                      <span className="font-mono-tabular text-[#e2a854]">
+                        {params.speed.toFixed(2)}x
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      className="fractal-slider w-full"
+                      min={0.4}
+                      max={2.4}
+                      step={0.05}
+                      value={params.speed}
+                      onChange={(e) =>
+                        onChangeParams({...params, speed: Number(e.target.value)})
+                      }
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1.5">
+                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                      <span>Look Sensitivity</span>
+                      <span className="font-mono-tabular text-[#e2a854]">
+                        {flightSettings.lookSensitivity.toFixed(2)}x
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      className="fractal-slider w-full"
+                      min={0.4}
+                      max={2.0}
+                      step={0.05}
+                      value={flightSettings.lookSensitivity}
+                      onChange={(e) =>
+                        onChangeFlightSettings({
+                          ...flightSettings,
+                          lookSensitivity: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label className="flex flex-col gap-1.5">
+                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                      <span>Flight Glide</span>
+                      <span className="font-mono-tabular text-[#e2a854]">
+                        {Math.round(flightSettings.smoothness * 100)}%
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      className="fractal-slider w-full"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={flightSettings.smoothness}
+                      onChange={(e) =>
+                        onChangeFlightSettings({
+                          ...flightSettings,
+                          smoothness: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+
+                {/* Flight Toggles & Gamepad Connection Row */}
+                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-white/8">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoOrbit}
+                      onClick={onToggleAutoOrbit}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                        autoOrbit
+                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
+                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                      }`}
+                    >
+                      Auto-Orbit: {autoOrbit ? 'On' : 'Off'}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={flightSettings.invertY}
+                      onClick={() =>
+                        onChangeFlightSettings({
+                          ...flightSettings,
+                          invertY: !flightSettings.invertY,
+                        })
+                      }
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                        flightSettings.invertY
+                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
+                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                      }`}
+                    >
+                      Invert Look Y: {flightSettings.invertY ? 'On' : 'Off'}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <div
+                      data-testid="gamepad-status"
+                      className={`flex items-center gap-1.5 text-xs ${
+                        gamepad.connected ? 'text-[#f4f6fa]' : 'text-[#8a96ab]'
+                      }`}
+                    >
+                      <Gamepad2
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          gamepad.connected ? 'text-[#e2a854]' : 'text-[#6c778b]'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate max-w-[240px]">
+                        {gamepad.connected ? gamepad.name : 'Press any controller button'}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={onResetFlightSettings}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[#b5bfd1] hover:text-white bg-[#0d1119] hover:bg-[#171e2b] border border-white/10 transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Compact Gamepad Mapping Reference */}
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 rounded-lg bg-[#090c12] border border-white/6 px-3 py-2 text-[11px] font-mono-tabular text-[#9aa5b8]">
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">L-Stick</span> Fly &amp; Strafe
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">R-Stick</span> Smooth Look
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">RT / LT</span> Rise &amp; Dive
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">A / L3</span> Boost
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">LB / RB</span> Switch Realm
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">Y / X</span> Orbit &amp; Dock
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">D-Pad</span> Speed &amp; Palette
+                  </div>
+                  <div className="truncate">
+                    <span className="text-[#e2a854]">View/Menu</span> Reset &amp; Pause
                   </div>
                 </div>
               </div>

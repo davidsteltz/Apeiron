@@ -1,18 +1,25 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {ControlDock, type DockTab} from './components/ControlDock';
 import {
+  DEFAULT_FLIGHT_SETTINGS,
   FractalCanvas,
   type CameraTelemetry,
+  type FlightSettings,
   type FractalCanvasHandle,
+  type GamepadConnectionInfo,
 } from './components/FractalCanvas';
 import {HudChrome} from './components/HudChrome';
 import {TitleOverlay} from './components/TitleOverlay';
 import {
+  COLOR_PALETTES,
   applyEnvOverrides,
+  applyPalettePreset,
   getDefaultEnvironmentForRealm,
   type EnvironmentSettings,
 } from './fractal/environment';
-import {getRealmById, type FractalParams, type RealmId} from './fractal/realms';
+import type {GamepadButtonActions} from './fractal/gamepad';
+import {clamp} from './fractal/math';
+import {FRACTAL_REALMS, getRealmById, type FractalParams, type RealmId} from './fractal/realms';
 import {fractalAudio} from './lib/audioEngine';
 
 type AppMode = 'title' | 'playing' | 'paused';
@@ -39,6 +46,13 @@ export default function App() {
   const [environment, setEnvironment] = useState<EnvironmentSettings>(() =>
     getInitialEnvironment('mandelbulb'),
   );
+  const [flightSettings, setFlightSettings] = useState<FlightSettings>(() => ({
+    ...DEFAULT_FLIGHT_SETTINGS,
+  }));
+  const [gamepad, setGamepad] = useState<GamepadConnectionInfo>({
+    connected: false,
+    name: '',
+  });
   const [autoOrbit, setAutoOrbit] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>('realms');
   const [dockCollapsed, setDockCollapsed] = useState(false);
@@ -69,16 +83,34 @@ export default function App() {
   const handleSelectRealm = useCallback((nextId: RealmId) => {
     const nextRealm = getRealmById(nextId);
     setRealmId(nextId);
-    setParams({...nextRealm.defaults});
+    setParams((prev) => ({...nextRealm.defaults, speed: prev.speed}));
     setEnvironment(getInitialEnvironment(nextId));
     fractalAudio.playChime(1 + nextRealm.shaderIndex * 0.14);
+  }, []);
+
+  const handleStepRealm = useCallback(
+    (delta: number) => {
+      const idx = FRACTAL_REALMS.findIndex((r) => r.id === realmId);
+      const nextIdx = (idx + delta + FRACTAL_REALMS.length) % FRACTAL_REALMS.length;
+      handleSelectRealm(FRACTAL_REALMS[nextIdx].id);
+    },
+    [realmId, handleSelectRealm],
+  );
+
+  const handleStepPalette = useCallback((delta: number) => {
+    setEnvironment((prev) => {
+      const idx = COLOR_PALETTES.findIndex((p) => p.id === prev.paletteId);
+      const startIdx = idx === -1 ? 0 : idx;
+      const nextIdx = (startIdx + delta + COLOR_PALETTES.length) % COLOR_PALETTES.length;
+      return applyPalettePreset(prev, COLOR_PALETTES[nextIdx].id);
+    });
   }, []);
 
   const handleStartExplore = useCallback(() => {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    canvasRef.current?.resetCamera();
+    canvasRef.current?.resetCamera(true);
     document.body.dataset.state = 'playing';
     setMode('playing');
     fractalAudio.playChime(1.0);
@@ -92,6 +124,54 @@ export default function App() {
     setTelemetry(next);
     fractalAudio.updateFlightTone(next.speed, next.surfaceDistance);
   }, []);
+
+  const handleGamepadAction = useCallback(
+    (actions: GamepadButtonActions) => {
+      if (mode === 'title') {
+        if (actions.startOrPause || actions.confirm) {
+          handleStartExplore();
+        }
+        return;
+      }
+
+      if (mode === 'paused') {
+        if (actions.startOrPause || actions.confirm || actions.back) {
+          setMode('playing');
+        }
+        return;
+      }
+
+      if (actions.startOrPause) {
+        setMode('paused');
+        return;
+      }
+      if (actions.nextRealm) {
+        handleStepRealm(1);
+      } else if (actions.prevRealm) {
+        handleStepRealm(-1);
+      }
+      if (actions.toggleOrbit) {
+        setAutoOrbit((prev) => !prev);
+      }
+      if (actions.toggleDock) {
+        setDockCollapsed((prev) => !prev);
+      }
+      if (actions.resetCamera) {
+        canvasRef.current?.resetCamera(false);
+      }
+      if (actions.speedUp) {
+        setParams((prev) => ({...prev, speed: clamp(prev.speed + 0.15, 0.4, 2.4)}));
+      } else if (actions.speedDown) {
+        setParams((prev) => ({...prev, speed: clamp(prev.speed - 0.15, 0.4, 2.4)}));
+      }
+      if (actions.nextPalette) {
+        handleStepPalette(1);
+      } else if (actions.prevPalette) {
+        handleStepPalette(-1);
+      }
+    },
+    [mode, handleStartExplore, handleStepRealm, handleStepPalette],
+  );
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -134,7 +214,7 @@ export default function App() {
 
       if (!e.repeat && e.code === 'KeyR') {
         e.preventDefault();
-        canvasRef.current?.resetCamera();
+        canvasRef.current?.resetCamera(false);
       }
     };
 
@@ -152,14 +232,21 @@ export default function App() {
         realmId={realmId}
         params={params}
         environment={environment}
+        flightSettings={flightSettings}
         mode={mode}
         autoOrbit={autoOrbit}
         onTelemetry={handleTelemetry}
+        onGamepadStatus={setGamepad}
+        onGamepadAction={handleGamepadAction}
       />
 
       {/* Title Screen */}
       {mode === 'title' && (
-        <TitleOverlay realm={realm} onStartExplore={handleStartExplore} />
+        <TitleOverlay
+          realm={realm}
+          gamepadConnected={gamepad.connected}
+          onStartExplore={handleStartExplore}
+        />
       )}
 
       {/* Active HUD & Unified Collapsible Control Dock */}
@@ -168,11 +255,12 @@ export default function App() {
           <HudChrome
             realm={realm}
             telemetry={telemetry}
+            gamepad={gamepad}
             muted={muted}
             hudVisible={hudVisible}
             paused={mode === 'paused'}
             onToggleMute={() => setMuted((prev) => !prev)}
-            onResetCamera={() => canvasRef.current?.resetCamera()}
+            onResetCamera={() => canvasRef.current?.resetCamera(false)}
             onTogglePause={() =>
               setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'))
             }
@@ -192,10 +280,19 @@ export default function App() {
               onSelectRealm={handleSelectRealm}
               params={params}
               onChangeParams={setParams}
-              onResetParams={() => setParams({...realm.defaults})}
+              onResetParams={() =>
+                setParams((prev) => ({...realm.defaults, speed: prev.speed}))
+              }
               environment={environment}
               onChangeEnvironment={setEnvironment}
               onResetEnvironment={() => setEnvironment(getInitialEnvironment(realmId))}
+              flightSettings={flightSettings}
+              onChangeFlightSettings={setFlightSettings}
+              onResetFlightSettings={() => {
+                setFlightSettings({...DEFAULT_FLIGHT_SETTINGS});
+                setParams((prev) => ({...prev, speed: realm.defaults.speed}));
+              }}
+              gamepad={gamepad}
               autoOrbit={autoOrbit}
               onToggleAutoOrbit={() => setAutoOrbit((prev) => !prev)}
             />

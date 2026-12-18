@@ -5,7 +5,18 @@ import {
   type EnvironmentSettings,
 } from '../fractal/environment';
 import {
+  DEFAULT_GAMEPAD_SETTINGS,
+  formatGamepadName,
+  sampleGamepadState,
+  selectActiveGamepad,
+  type GamepadButtonActions,
+  type GamepadLike,
+} from '../fractal/gamepad';
+import {
+  blendCameraTowards,
+  clamp,
   computeOrbitCamera,
+  createCameraState,
   getCameraBasis,
   stepFlightCamera,
   type CameraState,
@@ -21,17 +32,37 @@ export interface CameraTelemetry {
   speed: number;
 }
 
+export interface FlightSettings {
+  lookSensitivity: number;
+  smoothness: number;
+  invertY: boolean;
+}
+
+export const DEFAULT_FLIGHT_SETTINGS: FlightSettings = {
+  lookSensitivity: 1.0,
+  smoothness: 0.72,
+  invertY: false,
+};
+
+export interface GamepadConnectionInfo {
+  connected: boolean;
+  name: string;
+}
+
 export interface FractalCanvasHandle {
-  resetCamera: () => void;
+  resetCamera: (instant?: boolean) => void;
 }
 
 interface FractalCanvasProps {
   realmId: RealmId;
   params: FractalParams;
   environment: EnvironmentSettings;
+  flightSettings: FlightSettings;
   mode: 'title' | 'playing' | 'paused';
   autoOrbit: boolean;
   onTelemetry?: (telemetry: CameraTelemetry) => void;
+  onGamepadStatus?: (status: GamepadConnectionInfo) => void;
+  onGamepadAction?: (actions: GamepadButtonActions) => void;
 }
 
 function detectSoftwareGl(gl: WebGL2RenderingContext): boolean {
@@ -58,9 +89,30 @@ function compileShader(
   return shader;
 }
 
+function readBrowserGamepads(): readonly (GamepadLike | null)[] {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+      return navigator.getGamepads() as readonly (GamepadLike | null)[];
+    }
+  } catch {
+    // Ignore Permissions-Policy restrictions in sandboxed embeds
+  }
+  return [];
+}
+
 export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>(
   function FractalCanvas(
-    {realmId, params, environment, mode, autoOrbit, onTelemetry},
+    {
+      realmId,
+      params,
+      environment,
+      flightSettings,
+      mode,
+      autoOrbit,
+      onTelemetry,
+      onGamepadStatus,
+      onGamepadAction,
+    },
     ref,
   ) {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -71,19 +123,29 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       realmId,
       params,
       environment,
+      flightSettings,
       mode,
       autoOrbit,
       onTelemetry,
+      onGamepadStatus,
+      onGamepadAction,
     });
-    propsRef.current = {realmId, params, environment, mode, autoOrbit, onTelemetry};
+    propsRef.current = {
+      realmId,
+      params,
+      environment,
+      flightSettings,
+      mode,
+      autoOrbit,
+      onTelemetry,
+      onGamepadStatus,
+      onGamepadAction,
+    };
 
     const initialRealm = getRealmById(realmId);
-    const cameraRef = useRef<CameraState>({
-      pos: {...initialRealm.spawnPos},
-      yaw: initialRealm.spawnYaw,
-      pitch: initialRealm.spawnPitch,
-      vel: {x: 0, y: 0, z: 0},
-    });
+    const cameraRef = useRef<CameraState>(
+      createCameraState(initialRealm.spawnPos, initialRealm.spawnYaw, initialRealm.spawnPitch),
+    );
     const lastRealmRef = useRef<RealmId>(realmId);
     const keysRef = useRef<Set<string>>(new Set());
     const draggingRef = useRef<{active: boolean; lastX: number; lastY: number}>({
@@ -91,33 +153,40 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       lastX: 0,
       lastY: 0,
     });
-    const lookDeltaRef = useRef<{yaw: number; pitch: number}>({yaw: 0, pitch: 0});
+    // Pending pointer look & wheel dolly accumulators drained smoothly each frame
+    const pointerPendingRef = useRef<{yaw: number; pitch: number}>({yaw: 0, pitch: 0});
+    const wheelPendingRef = useRef<number>(0);
+    // Smooth glide target when resetting camera in-flight (cancelled instantly by user input)
+    const resetGlideRef = useRef<{active: boolean; remaining: number}>({
+      active: false,
+      remaining: 0,
+    });
 
-    // Smoothly reset camera when switching fractal realms
+    // Reset camera cleanly when switching fractal realms
     useEffect(() => {
       if (lastRealmRef.current !== realmId) {
         lastRealmRef.current = realmId;
         const realm = getRealmById(realmId);
-        cameraRef.current = {
-          pos: {...realm.spawnPos},
-          yaw: realm.spawnYaw,
-          pitch: realm.spawnPitch,
-          vel: {x: 0, y: 0, z: 0},
-        };
+        cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
+        pointerPendingRef.current = {yaw: 0, pitch: 0};
+        wheelPendingRef.current = 0;
+        resetGlideRef.current = {active: false, remaining: 0};
       }
     }, [realmId]);
 
     useImperativeHandle(
       ref,
       () => ({
-        resetCamera: () => {
-          const realm = getRealmById(propsRef.current.realmId);
-          cameraRef.current = {
-            pos: {...realm.spawnPos},
-            yaw: realm.spawnYaw,
-            pitch: realm.spawnPitch,
-            vel: {x: 0, y: 0, z: 0},
-          };
+        resetCamera: (instant = false) => {
+          pointerPendingRef.current = {yaw: 0, pitch: 0};
+          wheelPendingRef.current = 0;
+          if (instant) {
+            const realm = getRealmById(propsRef.current.realmId);
+            cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
+            resetGlideRef.current = {active: false, remaining: 0};
+          } else {
+            resetGlideRef.current = {active: true, remaining: 0.95};
+          }
         },
       }),
       [],
@@ -222,7 +291,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const resizeObserver = new ResizeObserver(resizeCanvas);
       resizeObserver.observe(canvas);
 
-      // Keyboard and pointer controls (ignored when typing in inputs or when suspended/paused)
+      // Keyboard, pointer, wheel, and gamepad listeners
       const isEditableTarget = (target: EventTarget | null) => {
         if (!(target instanceof HTMLElement)) return false;
         const tag = target.tagName;
@@ -240,6 +309,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const clearInputs = () => {
         keysRef.current.clear();
         draggingRef.current.active = false;
+        pointerPendingRef.current = {yaw: 0, pitch: 0};
+        wheelPendingRef.current = 0;
       };
 
       const onPointerDown = (e: PointerEvent) => {
@@ -254,13 +325,47 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const dy = e.clientY - draggingRef.current.lastY;
         draggingRef.current.lastX = e.clientX;
         draggingRef.current.lastY = e.clientY;
-        lookDeltaRef.current.yaw += dx * 0.0042;
-        lookDeltaRef.current.pitch -= dy * 0.0042;
+        const sens = propsRef.current.flightSettings.lookSensitivity;
+        const pitchSign = propsRef.current.flightSettings.invertY ? 1 : -1;
+        pointerPendingRef.current.yaw += dx * 0.0038 * sens;
+        pointerPendingRef.current.pitch += dy * 0.0038 * sens * pitchSign;
       };
       const onPointerUp = (e: PointerEvent) => {
         if (draggingRef.current.active) {
           draggingRef.current.active = false;
           canvas.releasePointerCapture?.(e.pointerId);
+        }
+      };
+      const onWheel = (e: WheelEvent) => {
+        if (propsRef.current.mode !== 'playing') return;
+        e.preventDefault();
+        // Normalize mouse wheel and trackpad scroll deltas into a gentle forward/back glide
+        const normDelta = clamp(-e.deltaY / 180, -1.6, 1.6);
+        wheelPendingRef.current = clamp(wheelPendingRef.current + normDelta * 0.55, -2.4, 2.4);
+      };
+
+      let lastGamepadConnected = false;
+      let lastGamepadName = '';
+      let prevGamepadMask = 0;
+
+      const emitGamepadStatus = (connected: boolean, name: string) => {
+        if (connected !== lastGamepadConnected || name !== lastGamepadName) {
+          lastGamepadConnected = connected;
+          lastGamepadName = name;
+          propsRef.current.onGamepadStatus?.({connected, name});
+        }
+      };
+
+      const onGamepadConnected = (e: GamepadEvent) => {
+        emitGamepadStatus(true, formatGamepadName(e.gamepad.id));
+      };
+      const onGamepadDisconnected = () => {
+        const remaining = selectActiveGamepad(readBrowserGamepads());
+        if (remaining) {
+          emitGamepadStatus(true, formatGamepadName(remaining.id));
+        } else {
+          prevGamepadMask = 0;
+          emitGamepadStatus(false, '');
         }
       };
 
@@ -269,13 +374,23 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       window.addEventListener('blur', clearInputs);
       document.addEventListener('visibilitychange', clearInputs);
       canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('wheel', onWheel, {passive: false});
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('gamepadconnected', onGamepadConnected);
+      window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
+
+      // Sync any already-connected gamepad on mount
+      const initialPad = selectActiveGamepad(readBrowserGamepads());
+      if (initialPad) {
+        emitGamepadStatus(true, formatGamepadName(initialPad.id));
+      }
 
       let disposed = false;
       let frameId = 0;
       let timerId = 0;
       let lastTime = performance.now();
+      let smoothedDt = 1 / 60;
       let elapsedSim = 0;
       let lastTelemetryAt = 0;
       let latestSurfaceDistance = 1.0;
@@ -289,7 +404,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         } = propsRef.current;
         const realm = getRealmById(activeRealmId);
         const cam = cameraRef.current;
-        const basis = getCameraBasis(cam.yaw, cam.pitch);
+        const basis = getCameraBasis(cam.yaw, cam.pitch, cam.roll);
         const sunDir = sunAnglesToDirection(activeEnv.sunAzimuth, activeEnv.sunElevation);
         const cShadow = hexToRgb01(activeEnv.colorShadow);
         const cMid = hexToRgb01(activeEnv.colorMid);
@@ -345,87 +460,191 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const tick = () => {
         if (disposed) return;
         const now = performance.now();
-        const rawDt = Math.min((now - lastTime) / 1000, 0.05);
+        const instantDt = clamp((now - lastTime) / 1000, 0.001, 0.05);
         lastTime = now;
+        // Gently smooth dt on hardware GPUs to eliminate single-frame micro-stutters
+        smoothedDt = isSoftwareGl ? instantDt : smoothedDt + (instantDt - smoothedDt) * 0.28;
+        const dt = smoothedDt;
 
         const {
           mode: curMode,
           realmId: curRealmId,
           params: curParams,
+          flightSettings: curFlight,
           autoOrbit: isOrbit,
           onTelemetry: telemetryCb,
+          onGamepadAction: actionCb,
         } = propsRef.current;
+
+        // Poll game controller in every mode so Start / A / Pause work on Title & Pause screens too
+        const activePad = selectActiveGamepad(readBrowserGamepads());
+        const padSample = sampleGamepadState(activePad, prevGamepadMask, {
+          ...DEFAULT_GAMEPAD_SETTINGS,
+          lookSensitivity: curFlight.lookSensitivity,
+          invertY: curFlight.invertY,
+        });
+        prevGamepadMask = padSample.nextButtonMask;
+        emitGamepadStatus(padSample.connected, padSample.id);
+
+        if (actionCb && padSample.connected) {
+          const a = padSample.actions;
+          if (
+            a.startOrPause ||
+            a.confirm ||
+            a.back ||
+            a.nextRealm ||
+            a.prevRealm ||
+            a.toggleOrbit ||
+            a.toggleDock ||
+            a.resetCamera ||
+            a.speedUp ||
+            a.speedDown ||
+            a.nextPalette ||
+            a.prevPalette
+          ) {
+            actionCb(a);
+          }
+        }
 
         if (!contextLost) {
           const realm = getRealmById(curRealmId);
 
           if (curMode === 'title') {
-            elapsedSim += rawDt;
+            elapsedSim += dt;
             const orbit = computeOrbitCamera(
               elapsedSim,
               realm.orbitRadius * 1.08,
               realm.orbitHeight,
               realm.orbitTarget,
             );
-            cameraRef.current.pos = orbit.pos;
-            // Offset yaw slightly left so the monumental 3D fractal frames on the right two-thirds
-            // while leaving calm twilight negative space behind the left-aligned Title Lockup
-            cameraRef.current.yaw = orbit.yaw - 0.28;
-            cameraRef.current.pitch = orbit.pitch + 0.03;
-            cameraRef.current.vel = {x: 0, y: 0, z: 0};
+            cameraRef.current = blendCameraTowards(
+              cameraRef.current,
+              {
+                pos: orbit.pos,
+                yaw: orbit.yaw - 0.28,
+                pitch: orbit.pitch + 0.03,
+                roll: 0,
+              },
+              6.5,
+              dt,
+            );
           } else if (curMode === 'playing') {
-            elapsedSim += rawDt;
+            elapsedSim += dt;
             const keys = keysRef.current;
-            const hasManualMove =
+            const hasKeyMove =
               keys.has('KeyW') ||
               keys.has('KeyS') ||
               keys.has('KeyA') ||
               keys.has('KeyD') ||
               keys.has('Space') ||
               keys.has('KeyC') ||
+              keys.has('KeyE') ||
+              keys.has('KeyQ') ||
               keys.has('ArrowLeft') ||
               keys.has('ArrowRight') ||
               keys.has('ArrowUp') ||
-              keys.has('ArrowDown') ||
-              draggingRef.current.active;
+              keys.has('ArrowDown');
 
-            if (isOrbit && !hasManualMove) {
+            const hasPointerMove =
+              draggingRef.current.active ||
+              Math.abs(pointerPendingRef.current.yaw) > 1e-4 ||
+              Math.abs(pointerPendingRef.current.pitch) > 1e-4 ||
+              Math.abs(wheelPendingRef.current) > 1e-3;
+
+            const hasManualMove = hasKeyMove || hasPointerMove || padSample.hasFlightInput;
+
+            if (hasManualMove) {
+              resetGlideRef.current = {active: false, remaining: 0};
+            }
+
+            if (resetGlideRef.current.active) {
+              resetGlideRef.current.remaining -= dt;
+              cameraRef.current = blendCameraTowards(
+                cameraRef.current,
+                {
+                  pos: realm.spawnPos,
+                  yaw: realm.spawnYaw,
+                  pitch: realm.spawnPitch,
+                  roll: 0,
+                },
+                5.4,
+                dt,
+              );
+              if (resetGlideRef.current.remaining <= 0) {
+                resetGlideRef.current.active = false;
+              }
+            } else if (isOrbit && !hasManualMove) {
               const orbit = computeOrbitCamera(
                 elapsedSim,
                 realm.orbitRadius,
                 realm.orbitHeight,
                 realm.orbitTarget,
               );
-              cameraRef.current.pos = orbit.pos;
-              cameraRef.current.yaw = orbit.yaw;
-              cameraRef.current.pitch = orbit.pitch;
-              cameraRef.current.vel = {x: 0, y: 0, z: 0};
+              cameraRef.current = blendCameraTowards(
+                cameraRef.current,
+                {
+                  pos: orbit.pos,
+                  yaw: orbit.yaw,
+                  pitch: orbit.pitch,
+                  roll: 0,
+                },
+                3.2,
+                dt,
+              );
             } else {
-              const forward = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
-              const right = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
-              const up = (keys.has('Space') ? 1 : 0) - (keys.has('KeyC') ? 1 : 0);
+              const keyFwd = (keys.has('KeyW') ? 1 : 0) - (keys.has('KeyS') ? 1 : 0);
+              const keyRight = (keys.has('KeyD') ? 1 : 0) - (keys.has('KeyA') ? 1 : 0);
+              const keyUp =
+                (keys.has('Space') || keys.has('KeyE') ? 1 : 0) -
+                (keys.has('KeyC') || keys.has('KeyQ') ? 1 : 0);
+
+              const pitchSign = curFlight.invertY ? -1 : 1;
               const keyYaw = (keys.has('ArrowRight') ? 1 : 0) - (keys.has('ArrowLeft') ? 1 : 0);
-              const keyPitch = (keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0);
+              const keyPitch =
+                ((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * pitchSign;
 
-              const pointerYaw = lookDeltaRef.current.yaw;
-              const pointerPitch = lookDeltaRef.current.pitch;
-              lookDeltaRef.current.yaw = 0;
-              lookDeltaRef.current.pitch = 0;
+              // Drain pending pointer look smoothly with exponential decay for buttery drag glide
+              const pointerAlpha = 1 - Math.exp(-(24 - curFlight.smoothness * 10) * dt);
+              const stepPointerYaw = pointerPendingRef.current.yaw * pointerAlpha;
+              const stepPointerPitch = pointerPendingRef.current.pitch * pointerAlpha;
+              pointerPendingRef.current.yaw -= stepPointerYaw;
+              pointerPendingRef.current.pitch -= stepPointerPitch;
 
-              const safeDt = Math.max(rawDt, 1e-4);
+              // Drain pending mouse wheel dolly smoothly
+              const wheelAlpha = 1 - Math.exp(-10 * dt);
+              const stepDolly = wheelPendingRef.current * wheelAlpha;
+              wheelPendingRef.current -= stepDolly;
+              if (Math.abs(wheelPendingRef.current) < 1e-4) {
+                wheelPendingRef.current = 0;
+              }
+
+              const forward = clamp(keyFwd + padSample.forward, -1, 1);
+              const right = clamp(keyRight + padSample.right, -1, 1);
+              const up = clamp(keyUp + padSample.up, -1, 1);
+              const yawRate =
+                keyYaw * 1.55 * curFlight.lookSensitivity + padSample.lookYaw * 1.95;
+              const pitchRate =
+                keyPitch * 1.2 * curFlight.lookSensitivity + padSample.lookPitch * 1.45;
+              const boost =
+                keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : padSample.boost;
+
               const step = stepFlightCamera(
                 cameraRef.current,
                 {
                   forward,
                   right,
                   up,
-                  yawDelta: keyYaw * 1.45 + pointerYaw / safeDt,
-                  pitchDelta: keyPitch * 1.15 + pointerPitch / safeDt,
-                  boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+                  yawRate,
+                  pitchRate,
+                  pointerYaw: stepPointerYaw,
+                  pointerPitch: stepPointerPitch,
+                  dollyImpulse: stepDolly,
+                  boost,
+                  smoothness: curFlight.smoothness,
                 },
                 curRealmId,
                 curParams,
-                rawDt,
+                dt,
               );
               cameraRef.current = step.camera;
               latestSurfaceDistance = step.surfaceDistance;
@@ -472,8 +691,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         window.removeEventListener('blur', clearInputs);
         document.removeEventListener('visibilitychange', clearInputs);
         canvas.removeEventListener('pointerdown', onPointerDown);
+        canvas.removeEventListener('wheel', onWheel);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('gamepadconnected', onGamepadConnected);
+        window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
         canvas.removeEventListener('webglcontextlost', handleContextLost);
         canvas.removeEventListener('webglcontextrestored', handleContextRestored);
         gl.deleteVertexArray(vao);

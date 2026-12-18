@@ -2,10 +2,15 @@ import type {FractalRealm} from '../fractal/realms';
 
 interface TitleOverlayProps {
   realm: FractalRealm;
+  gamepadConnected: boolean;
   onStartExplore: () => void;
 }
 
-export function TitleOverlay({realm, onStartExplore}: TitleOverlayProps) {
+export function TitleOverlay({
+  realm,
+  gamepadConnected,
+  onStartExplore,
+}: TitleOverlayProps) {
   return (
     <div
       className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none"
@@ -82,7 +87,9 @@ export function TitleOverlay({realm, onStartExplore}: TitleOverlayProps) {
       {/* Single flat borderless control hint in bottom safe margin */}
       <footer className="px-8 sm:px-14 lg:px-20 pb-7 pointer-events-none">
         <p className="text-xs text-[#95a0b4] tracking-wide font-mono-tabular">
-          WASD Fly · Arrows or Drag Look · Space / C Ascend &amp; Dive · Enter Start
+          {gamepadConnected
+            ? 'L-Stick Fly · R-Stick Look · LT / RT Dive & Rise · A or Start Explore'
+            : 'WASD Fly · Drag / Arrows Look · Scroll Glide · Gamepad Supported · Enter Start'}
         </p>
       </footer>
     </div>
