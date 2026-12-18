@@ -1,0 +1,69 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: ['main']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: 'pages'
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+
+      - name: Build static site
+        run: npm run build
+        env:
+          VITE_FRACTAL_PALETTE: ${{ vars.VITE_FRACTAL_PALETTE }}
+          VITE_FRACTAL_SUN_AZIMUTH: ${{ vars.VITE_FRACTAL_SUN_AZIMUTH }}
+          VITE_FRACTAL_SUN_ELEVATION: ${{ vars.VITE_FRACTAL_SUN_ELEVATION }}
+          VITE_FRACTAL_KEY_INTENSITY: ${{ vars.VITE_FRACTAL_KEY_INTENSITY }}
+          VITE_FRACTAL_AO: ${{ vars.VITE_FRACTAL_AO }}
+          VITE_FRACTAL_SPECULAR: ${{ vars.VITE_FRACTAL_SPECULAR }}
+          VITE_FRACTAL_EXPOSURE: ${{ vars.VITE_FRACTAL_EXPOSURE }}
+          VITE_FRACTAL_COLOR_SHADOW: ${{ vars.VITE_FRACTAL_COLOR_SHADOW }}
+          VITE_FRACTAL_COLOR_MID: ${{ vars.VITE_FRACTAL_COLOR_MID }}
+          VITE_FRACTAL_COLOR_HIGHLIGHT: ${{ vars.VITE_FRACTAL_COLOR_HIGHLIGHT }}
+          VITE_FRACTAL_COLOR_SKY: ${{ vars.VITE_FRACTAL_COLOR_SKY }}
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: './dist'
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
