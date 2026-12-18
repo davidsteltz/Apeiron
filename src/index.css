@@ -2,6 +2,7 @@
 
 @theme {
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-editorial: "Cormorant Garamond", Georgia, "Times New Roman", serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
@@ -24,6 +25,10 @@ body,
 
 .font-display {
   font-family: var(--font-display);
+}
+
+.font-editorial {
+  font-family: var(--font-editorial);
 }
 
 .font-mono-tabular {

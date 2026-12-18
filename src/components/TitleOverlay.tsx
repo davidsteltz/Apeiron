@@ -16,10 +16,10 @@ export function TitleOverlay({
       className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none"
       style={{
         background:
-          'linear-gradient(95deg, rgba(9, 11, 16, 0.88) 0%, rgba(9, 11, 16, 0.54) 38%, rgba(9, 11, 16, 0.08) 72%, transparent 100%)',
+          'linear-gradient(95deg, rgba(9, 11, 16, 0.9) 0%, rgba(9, 11, 16, 0.58) 40%, rgba(9, 11, 16, 0.08) 72%, transparent 100%)',
       }}
     >
-      <div className="flex-1 flex items-center px-8 sm:px-14 lg:px-20">
+      <div className="flex-1 flex items-center px-8 sm:px-14 lg:px-20 bg-[#090b10]/55 sm:bg-transparent">
         <div className="max-w-md pointer-events-auto">
           {/* Bespoke inline SVG geometric fractal emblem */}
           <div className="mb-6 flex items-center gap-3.5">
@@ -59,19 +59,47 @@ export function TitleOverlay({
             </div>
           </div>
 
-          <h1
-            className="font-display text-5xl sm:text-6xl font-semibold tracking-tight text-[#f4f6fa] leading-[1.04]"
-            style={{textWrap: 'balance'}}
-          >
-            Apeiron
-          </h1>
+          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+            <h1
+              className="font-display text-5xl sm:text-6xl font-semibold tracking-tight text-[#f4f6fa] leading-[1.04]"
+              style={{textWrap: 'balance'}}
+            >
+              Apeiron
+            </h1>
+            <span
+              lang="grc"
+              aria-label="Ancient Greek: apeiron"
+              className="font-editorial italic text-3xl sm:text-[34px] font-normal text-[#e2a854]/90 leading-none tracking-[0.02em]"
+            >
+              ἄπειρον
+            </span>
+          </div>
 
-          <p className="mt-4 text-base text-[#b8c1d1] leading-relaxed max-w-sm">
-            Fly through infinite raymarched 3D fractal monuments and sculpt geometry, sunlight,
-            shading, and mineral palettes in real time.
+          <figure className="mt-5 border-l border-[#e2a854]/45 pl-3.5 max-w-sm">
+            <div className="text-[11px] tracking-wide text-[#95a1b6] font-mono-tabular">
+              <span lang="grc" className="font-editorial italic text-[13px] text-[#cfd7e6]">
+                ἀ-
+              </span>{' '}
+              without ·{' '}
+              <span lang="grc" className="font-editorial italic text-[13px] text-[#cfd7e6]">
+                πεῖρας
+              </span>{' '}
+              boundary
+            </div>
+            <blockquote className="mt-1.5 font-editorial italic text-[19px] sm:text-[21px] text-[#e6ebf5] leading-[1.35]">
+              The boundless—where no outer horizon holds, and every limit unfolds into deeper form.
+            </blockquote>
+            <figcaption className="mt-1.5 text-[11px] text-[#8490a6] tracking-wide font-mono-tabular">
+              Anaximander of Miletus · c. 550 BCE
+            </figcaption>
+          </figure>
+
+          <p className="mt-5 text-sm text-[#a6b1c4] leading-relaxed max-w-sm">
+            Glide through raymarched 3D fractal monuments and sculpt geometry, sunlight, shading,
+            and mineral palettes in real time.
           </p>
 
-          <div className="mt-8 flex items-center gap-3">
+          <div className="mt-7 flex items-center gap-3">
             <button
               type="button"
               data-start="true"
@@ -85,7 +113,7 @@ export function TitleOverlay({
       </div>
 
       {/* Single flat borderless control hint in bottom safe margin */}
-      <footer className="px-8 sm:px-14 lg:px-20 pb-7 pointer-events-none">
+      <footer className="px-8 sm:px-14 lg:px-20 pb-7 bg-[#090b10]/55 sm:bg-transparent pointer-events-none">
         <p className="text-xs text-[#95a0b4] tracking-wide font-mono-tabular">
           {gamepadConnected
             ? 'L-Stick Fly · R-Stick Look · LT / RT Dive & Rise · A or Start Explore'
