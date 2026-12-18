@@ -21,8 +21,14 @@ import {
   stepFlightCamera,
   type CameraState,
 } from '../fractal/math';
+import {
+  buildRenderSignature,
+  createDynamicScaleState,
+  DEFAULT_SCALE_CONFIG,
+  stepDynamicScale,
+} from '../fractal/performance';
 import {getRealmById, type FractalParams, type RealmId} from '../fractal/realms';
-import {FRAGMENT_SHADER_SOURCE, VERTEX_SHADER_SOURCE} from '../fractal/shaders';
+import {createFragmentShaderSource, VERTEX_SHADER_SOURCE} from '../fractal/shaders';
 
 export interface CameraTelemetry {
   x: number;
@@ -65,6 +71,30 @@ interface FractalCanvasProps {
   onGamepadAction?: (actions: GamepadButtonActions) => void;
 }
 
+interface CompiledRealmProgram {
+  program: WebGLProgram;
+  locResolution: WebGLUniformLocation | null;
+  locTime: WebGLUniformLocation | null;
+  locCamPos: WebGLUniformLocation | null;
+  locCamForward: WebGLUniformLocation | null;
+  locCamRight: WebGLUniformLocation | null;
+  locCamUp: WebGLUniformLocation | null;
+  locPower: WebGLUniformLocation | null;
+  locScale: WebGLUniformLocation | null;
+  locFog: WebGLUniformLocation | null;
+  locMaxSteps: WebGLUniformLocation | null;
+  locSoftShadow: WebGLUniformLocation | null;
+  locSunDir: WebGLUniformLocation | null;
+  locKeyIntensity: WebGLUniformLocation | null;
+  locAoStrength: WebGLUniformLocation | null;
+  locSpecular: WebGLUniformLocation | null;
+  locExposure: WebGLUniformLocation | null;
+  locColorShadow: WebGLUniformLocation | null;
+  locColorMid: WebGLUniformLocation | null;
+  locColorHighlight: WebGLUniformLocation | null;
+  locColorSky: WebGLUniformLocation | null;
+}
+
 function detectSoftwareGl(gl: WebGL2RenderingContext): boolean {
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
@@ -87,6 +117,52 @@ function compileShader(
     return null;
   }
   return shader;
+}
+
+function buildRealmProgram(
+  gl: WebGL2RenderingContext,
+  vertexShader: WebGLShader,
+  realmIndex: number,
+): CompiledRealmProgram | null {
+  const fs = compileShader(gl, gl.FRAGMENT_SHADER, createFragmentShaderSource(realmIndex));
+  if (!fs) return null;
+  const program = gl.createProgram();
+  if (!program) {
+    gl.deleteShader(fs);
+    return null;
+  }
+  gl.attachShader(program, vertexShader);
+  gl.attachShader(program, fs);
+  gl.linkProgram(program);
+  gl.deleteShader(fs);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    console.error('Fractal program link error:', gl.getProgramInfoLog(program));
+    gl.deleteProgram(program);
+    return null;
+  }
+  return {
+    program,
+    locResolution: gl.getUniformLocation(program, 'uResolution'),
+    locTime: gl.getUniformLocation(program, 'uTime'),
+    locCamPos: gl.getUniformLocation(program, 'uCamPos'),
+    locCamForward: gl.getUniformLocation(program, 'uCamForward'),
+    locCamRight: gl.getUniformLocation(program, 'uCamRight'),
+    locCamUp: gl.getUniformLocation(program, 'uCamUp'),
+    locPower: gl.getUniformLocation(program, 'uPower'),
+    locScale: gl.getUniformLocation(program, 'uScale'),
+    locFog: gl.getUniformLocation(program, 'uFog'),
+    locMaxSteps: gl.getUniformLocation(program, 'uMaxSteps'),
+    locSoftShadow: gl.getUniformLocation(program, 'uSoftShadow'),
+    locSunDir: gl.getUniformLocation(program, 'uSunDir'),
+    locKeyIntensity: gl.getUniformLocation(program, 'uKeyIntensity'),
+    locAoStrength: gl.getUniformLocation(program, 'uAoStrength'),
+    locSpecular: gl.getUniformLocation(program, 'uSpecular'),
+    locExposure: gl.getUniformLocation(program, 'uExposure'),
+    locColorShadow: gl.getUniformLocation(program, 'uColorShadow'),
+    locColorMid: gl.getUniformLocation(program, 'uColorMid'),
+    locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
+    locColorSky: gl.getUniformLocation(program, 'uColorSky'),
+  };
 }
 
 function readBrowserGamepads(): readonly (GamepadLike | null)[] {
@@ -211,84 +287,72 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       }
 
       const isSoftwareGl = detectSoftwareGl(gl);
-
-      const vs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
-      const fs = compileShader(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER_SOURCE);
-      if (!vs || !fs) {
+      const sharedVs = compileShader(gl, gl.VERTEX_SHADER, VERTEX_SHADER_SOURCE);
+      if (!sharedVs) {
         setWebglUnavailable(true);
         return;
       }
 
-      const program = gl.createProgram();
-      if (!program) {
+      // Lazily compile and cache one specialized shader program per fractal realm
+      const programCache = new Map<number, CompiledRealmProgram>();
+      const getRealmProgram = (realmIndex: number): CompiledRealmProgram | null => {
+        const cached = programCache.get(realmIndex);
+        if (cached) return cached;
+        const compiled = buildRealmProgram(gl, sharedVs, realmIndex);
+        if (compiled) {
+          programCache.set(realmIndex, compiled);
+        }
+        return compiled;
+      };
+
+      const initialCompiled = getRealmProgram(getRealmById(propsRef.current.realmId).shaderIndex);
+      if (!initialCompiled) {
+        gl.deleteShader(sharedVs);
         setWebglUnavailable(true);
         return;
       }
-      gl.attachShader(program, vs);
-      gl.attachShader(program, fs);
-      gl.linkProgram(program);
-      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-        console.error('Fractal program link error:', gl.getProgramInfoLog(program));
-        setWebglUnavailable(true);
-        return;
-      }
-      gl.deleteShader(vs);
-      gl.deleteShader(fs);
 
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
-      gl.useProgram(program);
-
-      const locResolution = gl.getUniformLocation(program, 'uResolution');
-      const locTime = gl.getUniformLocation(program, 'uTime');
-      const locRealm = gl.getUniformLocation(program, 'uRealm');
-      const locCamPos = gl.getUniformLocation(program, 'uCamPos');
-      const locCamForward = gl.getUniformLocation(program, 'uCamForward');
-      const locCamRight = gl.getUniformLocation(program, 'uCamRight');
-      const locCamUp = gl.getUniformLocation(program, 'uCamUp');
-      const locPower = gl.getUniformLocation(program, 'uPower');
-      const locScale = gl.getUniformLocation(program, 'uScale');
-      const locFog = gl.getUniformLocation(program, 'uFog');
-      const locMaxSteps = gl.getUniformLocation(program, 'uMaxSteps');
-      const locSoftShadow = gl.getUniformLocation(program, 'uSoftShadow');
-      const locSunDir = gl.getUniformLocation(program, 'uSunDir');
-      const locKeyIntensity = gl.getUniformLocation(program, 'uKeyIntensity');
-      const locAoStrength = gl.getUniformLocation(program, 'uAoStrength');
-      const locSpecular = gl.getUniformLocation(program, 'uSpecular');
-      const locExposure = gl.getUniformLocation(program, 'uExposure');
-      const locColorShadow = gl.getUniformLocation(program, 'uColorShadow');
-      const locColorMid = gl.getUniformLocation(program, 'uColorMid');
-      const locColorHighlight = gl.getUniformLocation(program, 'uColorHighlight');
-      const locColorSky = gl.getUniformLocation(program, 'uColorSky');
 
       let contextLost = false;
+      let lastRenderedSignature = '';
+
       const handleContextLost = (e: Event) => {
         e.preventDefault();
         contextLost = true;
       };
       const handleContextRestored = () => {
         contextLost = false;
+        lastRenderedSignature = '';
       };
       canvas.addEventListener('webglcontextlost', handleContextLost);
       canvas.addEventListener('webglcontextrestored', handleContextRestored);
 
-      const resizeCanvas = () => {
+      const getMaxHardwareScale = () => Math.min(window.devicePixelRatio || 1, 1.4);
+      let scaleState = createDynamicScaleState(isSoftwareGl ? 0.48 : getMaxHardwareScale());
+
+      const applyCanvasSize = (renderScale: number) => {
         const rect = canvas.getBoundingClientRect();
         const cssW = Math.max(1, Math.floor(rect.width));
         const cssH = Math.max(1, Math.floor(rect.height));
-        // On software WebGL, render at crisp 0.48x internal scale so SwiftShader frames finish rapidly
-        const renderScale = isSoftwareGl ? 0.48 : Math.min(window.devicePixelRatio || 1, 1.35);
         const w = Math.max(320, Math.floor(cssW * renderScale));
         const h = Math.max(180, Math.floor(cssH * renderScale));
         if (canvas.width !== w || canvas.height !== h) {
           canvas.width = w;
           canvas.height = h;
           gl.viewport(0, 0, w, h);
+          lastRenderedSignature = '';
         }
       };
 
-      resizeCanvas();
-      const resizeObserver = new ResizeObserver(resizeCanvas);
+      applyCanvasSize(scaleState.scale);
+      const resizeObserver = new ResizeObserver(() => {
+        if (!isSoftwareGl) {
+          scaleState.scale = Math.min(scaleState.scale, getMaxHardwareScale());
+        }
+        applyCanvasSize(scaleState.scale);
+      });
       resizeObserver.observe(canvas);
 
       // Keyboard, pointer, wheel, and gamepad listeners
@@ -339,7 +403,6 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const onWheel = (e: WheelEvent) => {
         if (propsRef.current.mode !== 'playing') return;
         e.preventDefault();
-        // Normalize mouse wheel and trackpad scroll deltas into a gentle forward/back glide
         const normDelta = clamp(-e.deltaY / 180, -1.6, 1.6);
         wheelPendingRef.current = clamp(wheelPendingRef.current + normDelta * 0.55, -2.4, 2.4);
       };
@@ -380,7 +443,6 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       window.addEventListener('gamepadconnected', onGamepadConnected);
       window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
 
-      // Sync any already-connected gamepad on mount
       const initialPad = selectActiveGamepad(readBrowserGamepads());
       if (initialPad) {
         emitGamepadStatus(true, formatGamepadName(initialPad.id));
@@ -395,8 +457,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       let lastTelemetryAt = 0;
       let latestSurfaceDistance = 1.0;
 
-      const drawFrame = () => {
-        if (disposed || contextLost) return;
+      const drawFrame = (): boolean => {
+        if (disposed || contextLost) return false;
         const {
           realmId: activeRealmId,
           params: activeParams,
@@ -404,6 +466,41 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         } = propsRef.current;
         const realm = getRealmById(activeRealmId);
         const cam = cameraRef.current;
+
+        const sig = buildRenderSignature({
+          realmId: activeRealmId,
+          width: canvas.width,
+          height: canvas.height,
+          camX: cam.pos.x,
+          camY: cam.pos.y,
+          camZ: cam.pos.z,
+          yaw: cam.yaw,
+          pitch: cam.pitch,
+          roll: cam.roll,
+          power: activeParams.power,
+          scale: activeParams.scale,
+          fog: activeParams.fog,
+          sunAzimuth: activeEnv.sunAzimuth,
+          sunElevation: activeEnv.sunElevation,
+          keyIntensity: activeEnv.keyIntensity,
+          ambientOcclusion: activeEnv.ambientOcclusion,
+          specular: activeEnv.specular,
+          exposure: activeEnv.exposure,
+          colorShadow: activeEnv.colorShadow,
+          colorMid: activeEnv.colorMid,
+          colorHighlight: activeEnv.colorHighlight,
+          colorSky: activeEnv.colorSky,
+        });
+
+        // Skip redundant GPU raymarch when frame is visually identical (paused or stationary)
+        if (sig === lastRenderedSignature) {
+          return false;
+        }
+
+        const compiled = getRealmProgram(realm.shaderIndex);
+        if (!compiled) return false;
+
+        lastRenderedSignature = sig;
         const basis = getCameraBasis(cam.yaw, cam.pitch, cam.roll);
         const sunDir = sunAnglesToDirection(activeEnv.sunAzimuth, activeEnv.sunElevation);
         const cShadow = hexToRgb01(activeEnv.colorShadow);
@@ -411,31 +508,31 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const cHigh = hexToRgb01(activeEnv.colorHighlight);
         const cSky = hexToRgb01(activeEnv.colorSky);
 
-        gl.useProgram(program);
+        gl.useProgram(compiled.program);
         gl.bindVertexArray(vao);
-        gl.uniform2f(locResolution, canvas.width, canvas.height);
-        gl.uniform1f(locTime, elapsedSim);
-        gl.uniform1i(locRealm, realm.shaderIndex);
-        gl.uniform3f(locCamPos, cam.pos.x, cam.pos.y, cam.pos.z);
-        gl.uniform3f(locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
-        gl.uniform3f(locCamRight, basis.right.x, basis.right.y, basis.right.z);
-        gl.uniform3f(locCamUp, basis.up.x, basis.up.y, basis.up.z);
-        gl.uniform1f(locPower, activeParams.power);
-        gl.uniform1f(locScale, activeParams.scale);
-        gl.uniform1f(locFog, activeParams.fog);
-        gl.uniform1i(locMaxSteps, isSoftwareGl ? 52 : 96);
-        gl.uniform1i(locSoftShadow, isSoftwareGl ? 0 : 1);
-        gl.uniform3f(locSunDir, sunDir[0], sunDir[1], sunDir[2]);
-        gl.uniform1f(locKeyIntensity, activeEnv.keyIntensity);
-        gl.uniform1f(locAoStrength, activeEnv.ambientOcclusion);
-        gl.uniform1f(locSpecular, activeEnv.specular);
-        gl.uniform1f(locExposure, activeEnv.exposure);
-        gl.uniform3f(locColorShadow, cShadow[0], cShadow[1], cShadow[2]);
-        gl.uniform3f(locColorMid, cMid[0], cMid[1], cMid[2]);
-        gl.uniform3f(locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);
-        gl.uniform3f(locColorSky, cSky[0], cSky[1], cSky[2]);
+        gl.uniform2f(compiled.locResolution, canvas.width, canvas.height);
+        gl.uniform1f(compiled.locTime, elapsedSim);
+        gl.uniform3f(compiled.locCamPos, cam.pos.x, cam.pos.y, cam.pos.z);
+        gl.uniform3f(compiled.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
+        gl.uniform3f(compiled.locCamRight, basis.right.x, basis.right.y, basis.right.z);
+        gl.uniform3f(compiled.locCamUp, basis.up.x, basis.up.y, basis.up.z);
+        gl.uniform1f(compiled.locPower, activeParams.power);
+        gl.uniform1f(compiled.locScale, activeParams.scale);
+        gl.uniform1f(compiled.locFog, activeParams.fog);
+        gl.uniform1i(compiled.locMaxSteps, isSoftwareGl ? 52 : 96);
+        gl.uniform1i(compiled.locSoftShadow, isSoftwareGl ? 0 : 1);
+        gl.uniform3f(compiled.locSunDir, sunDir[0], sunDir[1], sunDir[2]);
+        gl.uniform1f(compiled.locKeyIntensity, activeEnv.keyIntensity);
+        gl.uniform1f(compiled.locAoStrength, activeEnv.ambientOcclusion);
+        gl.uniform1f(compiled.locSpecular, activeEnv.specular);
+        gl.uniform1f(compiled.locExposure, activeEnv.exposure);
+        gl.uniform3f(compiled.locColorShadow, cShadow[0], cShadow[1], cShadow[2]);
+        gl.uniform3f(compiled.locColorMid, cMid[0], cMid[1], cMid[2]);
+        gl.uniform3f(compiled.locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);
+        gl.uniform3f(compiled.locColorSky, cSky[0], cSky[1], cSky[2]);
 
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        return true;
       };
 
       const afterDraw = (cb: () => void) => {
@@ -460,9 +557,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const tick = () => {
         if (disposed) return;
         const now = performance.now();
-        const instantDt = clamp((now - lastTime) / 1000, 0.001, 0.05);
+        const frameMs = now - lastTime;
+        const instantDt = clamp(frameMs / 1000, 0.001, 0.05);
         lastTime = now;
-        // Gently smooth dt on hardware GPUs to eliminate single-frame micro-stutters
         smoothedDt = isSoftwareGl ? instantDt : smoothedDt + (instantDt - smoothedDt) * 0.28;
         const dt = smoothedDt;
 
@@ -476,7 +573,6 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           onGamepadAction: actionCb,
         } = propsRef.current;
 
-        // Poll game controller in every mode so Start / A / Pause work on Title & Pause screens too
         const activePad = selectActiveGamepad(readBrowserGamepads());
         const padSample = sampleGamepadState(activePad, prevGamepadMask, {
           ...DEFAULT_GAMEPAD_SETTINGS,
@@ -506,11 +602,15 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           }
         }
 
+        let didDraw = false;
+        let isCameraMoving = false;
+
         if (!contextLost) {
           const realm = getRealmById(curRealmId);
 
           if (curMode === 'title') {
             elapsedSim += dt;
+            isCameraMoving = true;
             const orbit = computeOrbitCamera(
               elapsedSim,
               realm.orbitRadius * 1.08,
@@ -558,6 +658,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             }
 
             if (resetGlideRef.current.active) {
+              isCameraMoving = true;
               resetGlideRef.current.remaining -= dt;
               cameraRef.current = blendCameraTowards(
                 cameraRef.current,
@@ -574,6 +675,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                 resetGlideRef.current.active = false;
               }
             } else if (isOrbit && !hasManualMove) {
+              isCameraMoving = true;
               const orbit = computeOrbitCamera(
                 elapsedSim,
                 realm.orbitRadius,
@@ -603,14 +705,12 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
               const keyPitch =
                 ((keys.has('ArrowUp') ? 1 : 0) - (keys.has('ArrowDown') ? 1 : 0)) * pitchSign;
 
-              // Drain pending pointer look smoothly with exponential decay for buttery drag glide
               const pointerAlpha = 1 - Math.exp(-(24 - curFlight.smoothness * 10) * dt);
               const stepPointerYaw = pointerPendingRef.current.yaw * pointerAlpha;
               const stepPointerPitch = pointerPendingRef.current.pitch * pointerAlpha;
               pointerPendingRef.current.yaw -= stepPointerYaw;
               pointerPendingRef.current.pitch -= stepPointerPitch;
 
-              // Drain pending mouse wheel dolly smoothly
               const wheelAlpha = 1 - Math.exp(-10 * dt);
               const stepDolly = wheelPendingRef.current * wheelAlpha;
               wheelPendingRef.current -= stepDolly;
@@ -628,32 +728,62 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
               const boost =
                 keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : padSample.boost;
 
-              const step = stepFlightCamera(
-                cameraRef.current,
-                {
-                  forward,
-                  right,
-                  up,
-                  yawRate,
-                  pitchRate,
-                  pointerYaw: stepPointerYaw,
-                  pointerPitch: stepPointerPitch,
-                  dollyImpulse: stepDolly,
-                  boost,
-                  smoothness: curFlight.smoothness,
-                },
-                curRealmId,
-                curParams,
-                dt,
-              );
-              cameraRef.current = step.camera;
-              latestSurfaceDistance = step.surfaceDistance;
+              const curCam = cameraRef.current;
+              const hasResidualMotion =
+                Math.hypot(curCam.vel.x, curCam.vel.y, curCam.vel.z) > 0.0015 ||
+                Math.abs(curCam.yawVel) > 0.0015 ||
+                Math.abs(curCam.pitchVel) > 0.0015 ||
+                Math.abs(curCam.roll) > 0.001 ||
+                curCam.boostLevel > 0.005;
+
+              if (hasManualMove || hasResidualMotion) {
+                isCameraMoving = true;
+                const step = stepFlightCamera(
+                  curCam,
+                  {
+                    forward,
+                    right,
+                    up,
+                    yawRate,
+                    pitchRate,
+                    pointerYaw: stepPointerYaw,
+                    pointerPitch: stepPointerPitch,
+                    dollyImpulse: stepDolly,
+                    boost,
+                    smoothness: curFlight.smoothness,
+                  },
+                  curRealmId,
+                  curParams,
+                  dt,
+                );
+                cameraRef.current = step.camera;
+                latestSurfaceDistance = step.surfaceDistance;
+              }
             }
           }
 
-          drawFrame();
+          // Adaptive dynamic resolution on hardware GPUs (skipped when paused or on SwiftShader)
+          if (!isSoftwareGl && curMode !== 'paused') {
+            const dyn = stepDynamicScale(
+              scaleState,
+              frameMs,
+              isCameraMoving,
+              dt,
+              now,
+              {
+                ...DEFAULT_SCALE_CONFIG,
+                maxScale: getMaxHardwareScale(),
+              },
+            );
+            scaleState = dyn.state;
+            if (dyn.resized) {
+              applyCanvasSize(scaleState.scale);
+            }
+          }
 
-          if (telemetryCb && now - lastTelemetryAt > 140) {
+          didDraw = drawFrame();
+
+          if (telemetryCb && now - lastTelemetryAt > 140 && (isCameraMoving || didDraw)) {
             lastTelemetryAt = now;
             const c = cameraRef.current;
             telemetryCb({
@@ -667,7 +797,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         }
 
         if (isSoftwareGl) {
-          afterDraw(tick);
+          if (didDraw) {
+            afterDraw(tick);
+          } else {
+            timerId = window.setTimeout(tick, 90);
+          }
         } else {
           frameId = requestAnimationFrame(tick);
         }
@@ -699,7 +833,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         canvas.removeEventListener('webglcontextlost', handleContextLost);
         canvas.removeEventListener('webglcontextrestored', handleContextRestored);
         gl.deleteVertexArray(vao);
-        gl.deleteProgram(program);
+        for (const cached of programCache.values()) {
+          gl.deleteProgram(cached.program);
+        }
+        programCache.clear();
+        gl.deleteShader(sharedVs);
       };
     }, []);
 
