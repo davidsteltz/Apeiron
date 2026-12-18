@@ -9,6 +9,7 @@ import {
   type GamepadConnectionInfo,
 } from './components/FractalCanvas';
 import {HudChrome} from './components/HudChrome';
+import {PostcardModal} from './components/PostcardModal';
 import {TitleOverlay} from './components/TitleOverlay';
 import {TouchFlightOverlay} from './components/TouchFlightOverlay';
 import {
@@ -20,6 +21,7 @@ import {
 } from './fractal/environment';
 import type {GamepadButtonActions} from './fractal/gamepad';
 import {clamp} from './fractal/math';
+import type {PostcardMetadata} from './fractal/postcard';
 import {FRACTAL_REALMS, getRealmById, type FractalParams, type RealmId} from './fractal/realms';
 import {detectCoarseTouchDevice, type TouchFlightInput} from './fractal/touch';
 import {fractalAudio} from './lib/audioEngine';
@@ -66,6 +68,11 @@ export default function App() {
   );
   const [hudVisible, setHudVisible] = useState(true);
   const [muted, setMuted] = useState(true);
+  const [shutterFlash, setShutterFlash] = useState(false);
+  const [capturedPostcard, setCapturedPostcard] = useState<{
+    canvas: HTMLCanvasElement;
+    metadata: PostcardMetadata;
+  } | null>(null);
 
   const [telemetry, setTelemetry] = useState<CameraTelemetry>({
     x: realm.spawnPos.x,
@@ -76,6 +83,8 @@ export default function App() {
   });
 
   const canvasRef = useRef<FractalCanvasHandle | null>(null);
+  const telemetryRef = useRef<CameraTelemetry>(telemetry);
+  telemetryRef.current = telemetry;
 
   // Mirror state machine to document.body.dataset.state
   useEffect(() => {
@@ -152,6 +161,26 @@ export default function App() {
     fractalAudio.updateFlightTone(next.speed, next.surfaceDistance);
   }, []);
 
+  const handleCapturePostcard = useCallback(() => {
+    const snap = canvasRef.current?.captureFrame();
+    if (!snap) return;
+    fractalAudio.playChime(1.36);
+    setShutterFlash(true);
+    window.setTimeout(() => setShutterFlash(false), 180);
+    const t = telemetryRef.current;
+    setCapturedPostcard({
+      canvas: snap,
+      metadata: {
+        realmId: realm.id,
+        realmName: realm.name,
+        formula: realm.formula,
+        x: t.x,
+        y: t.y,
+        z: t.z,
+      },
+    });
+  }, [realm.id, realm.name, realm.formula]);
+
   const handleGamepadAction = useCallback(
     (actions: GamepadButtonActions) => {
       if (mode === 'title') {
@@ -219,6 +248,10 @@ export default function App() {
         return;
       }
 
+      if (capturedPostcard) {
+        return;
+      }
+
       if (e.code === 'Escape' || e.code === 'KeyP') {
         e.preventDefault();
         setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'));
@@ -226,6 +259,17 @@ export default function App() {
       }
 
       if (mode !== 'playing') return;
+
+      if (!e.repeat && e.code === 'KeyS' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        // S is flight backward when held; Shift+S or standalone camera button captures postcard
+        return;
+      }
+
+      if (!e.repeat && e.code === 'KeyK') {
+        e.preventDefault();
+        handleCapturePostcard();
+        return;
+      }
 
       if (e.code === 'KeyH') {
         e.preventDefault();
@@ -249,7 +293,7 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [mode, handleStartExplore]);
+  }, [mode, capturedPostcard, handleStartExplore, handleCapturePostcard]);
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#090b10] select-none">
@@ -260,13 +304,21 @@ export default function App() {
         params={params}
         environment={environment}
         flightSettings={flightSettings}
-        mode={mode}
+        mode={capturedPostcard ? 'paused' : mode}
         autoOrbit={autoOrbit}
         onTelemetry={handleTelemetry}
         onGamepadStatus={setGamepad}
         onGamepadAction={handleGamepadAction}
         onTouchDetected={handleTouchDetected}
       />
+
+      {/* Subtle camera shutter flash on postcard capture */}
+      {shutterFlash && (
+        <div
+          aria-hidden="true"
+          className="fixed inset-0 z-50 pointer-events-none bg-white/25 transition-opacity duration-150"
+        />
+      )}
 
       {/* Title Screen */}
       {mode === 'title' && (
@@ -286,8 +338,9 @@ export default function App() {
             telemetry={telemetry}
             gamepad={gamepad}
             muted={muted}
-            hudVisible={hudVisible}
+            hudVisible={hudVisible && !capturedPostcard}
             paused={mode === 'paused'}
+            onCapturePostcard={handleCapturePostcard}
             onToggleMute={() => setMuted((prev) => !prev)}
             onResetCamera={() => canvasRef.current?.resetCamera(false)}
             onTogglePause={() =>
@@ -297,11 +350,11 @@ export default function App() {
           />
 
           <TouchFlightOverlay
-            visible={mode === 'playing' && touchPadEnabled && dockCollapsed}
+            visible={mode === 'playing' && !capturedPostcard && touchPadEnabled && dockCollapsed}
             onChangeFlight={handleTouchFlight}
           />
 
-          {mode === 'playing' && (
+          {mode === 'playing' && !capturedPostcard && (
             <ControlDock
               activeTab={dockTab}
               onSelectTab={(tab) => {
@@ -331,6 +384,14 @@ export default function App() {
               onToggleTouchPad={handleToggleTouchPad}
               autoOrbit={autoOrbit}
               onToggleAutoOrbit={() => setAutoOrbit((prev) => !prev)}
+            />
+          )}
+
+          {capturedPostcard && (
+            <PostcardModal
+              sourceCanvas={capturedPostcard.canvas}
+              metadata={capturedPostcard.metadata}
+              onClose={() => setCapturedPostcard(null)}
             />
           )}
         </>

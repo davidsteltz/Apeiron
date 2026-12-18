@@ -1,4 +1,4 @@
-import {Gamepad2, Pause, RotateCcw, Volume2, VolumeX} from 'lucide-react';
+import {Camera, Gamepad2, Pause, RotateCcw, Volume2, VolumeX} from 'lucide-react';
 import {formatCoord} from '../fractal/math';
 import type {FractalRealm} from '../fractal/realms';
 import type {CameraTelemetry, GamepadConnectionInfo} from './FractalCanvas';
@@ -10,6 +10,7 @@ interface HudChromeProps {
   muted: boolean;
   hudVisible: boolean;
   paused: boolean;
+  onCapturePostcard: () => void;
   onToggleMute: () => void;
   onResetCamera: () => void;
   onTogglePause: () => void;
@@ -23,6 +24,7 @@ export function HudChrome({
   muted,
   hudVisible,
   paused,
+  onCapturePostcard,
   onToggleMute,
   onResetCamera,
   onTogglePause,
@@ -76,13 +78,28 @@ export function HudChrome({
             <button
               type="button"
               tabIndex={-1}
+              aria-label="Capture postcard (K)"
+              title="Capture postcard (K)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCapturePostcard();
+              }}
+              className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-white/11 text-[#e2a854] hover:text-[#f4f6fa] hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
+              style={{backgroundColor: 'rgba(11, 14, 21, 0.84)'}}
+            >
+              <Camera className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
               aria-label={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
               title={muted ? 'Unmute audio (M)' : 'Mute audio (M)'}
               onClick={(e) => {
                 e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/11 text-[#dce3ef] hover:text-white hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
+              className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-white/11 text-[#dce3ef] hover:text-white hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
               style={{backgroundColor: 'rgba(11, 14, 21, 0.84)'}}
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
@@ -97,7 +114,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onResetCamera();
               }}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/11 text-[#dce3ef] hover:text-white hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
+              className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-white/11 text-[#dce3ef] hover:text-white hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
               style={{backgroundColor: 'rgba(11, 14, 21, 0.84)'}}
             >
               <RotateCcw className="h-4 w-4" />
@@ -112,7 +129,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onTogglePause();
               }}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/11 text-[#dce3ef] hover:text-white hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
+              className="flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-white/11 text-[#dce3ef] hover:text-white hover:bg-[#19202e] transition-colors duration-150 cursor-pointer"
               style={{backgroundColor: 'rgba(11, 14, 21, 0.84)'}}
             >
               <Pause className="h-4 w-4" />

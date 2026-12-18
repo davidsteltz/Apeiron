@@ -64,6 +64,7 @@ export interface GamepadConnectionInfo {
 export interface FractalCanvasHandle {
   resetCamera: (instant?: boolean) => void;
   setTouchFlightInput: (input: TouchFlightInput) => void;
+  captureFrame: () => HTMLCanvasElement | null;
 }
 
 interface FractalCanvasProps {
@@ -246,6 +247,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       active: false,
       remaining: 0,
     });
+    const captureFnRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
 
     // Reset camera cleanly when switching fractal realms
     useEffect(() => {
@@ -278,6 +280,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         setTouchFlightInput: (input: TouchFlightInput) => {
           touchFlightRef.current = input;
         },
+        captureFrame: () => captureFnRef.current?.() ?? null,
       }),
       [],
     );
@@ -588,6 +591,29 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         return true;
       };
 
+      captureFnRef.current = () => {
+        if (disposed || contextLost) return null;
+        // Render synchronously at full resolution right before copying pixels so preserveDrawingBuffer=false stays sharp
+        if (!isSoftwareGl) {
+          const maxScale = getMaxHardwareScale();
+          if (scaleState.scale < maxScale) {
+            scaleState.scale = maxScale;
+            applyCanvasSize(maxScale);
+          }
+        }
+        lastRenderedSignature = '';
+        drawFrame();
+        gl.finish();
+
+        const snap = document.createElement('canvas');
+        snap.width = canvas.width;
+        snap.height = canvas.height;
+        const ctx = snap.getContext('2d');
+        if (!ctx) return null;
+        ctx.drawImage(canvas, 0, 0);
+        return snap;
+      };
+
       const afterDraw = (cb: () => void) => {
         const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
         gl.flush();
@@ -894,6 +920,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
       return () => {
         disposed = true;
+        captureFnRef.current = null;
         cancelAnimationFrame(frameId);
         clearTimeout(timerId);
         resizeObserver.disconnect();
