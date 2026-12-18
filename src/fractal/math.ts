@@ -434,3 +434,96 @@ export function formatCoord(value: number): string {
   const sign = rounded < 0 ? '-' : '+';
   return `${sign}${Math.abs(rounded).toFixed(2)}`;
 }
+
+export interface SurfaceRaycastHit {
+  hit: boolean;
+  distance: number;
+  point: Vec3;
+}
+
+/**
+ * Casts a ray from normalized screen coordinates (normX, normY in [0, 1], origin top-left)
+ * through the exact WebGL camera projection (fov = 1.25) and marches against the realm SDF.
+ * Used for tap-to-focus cinema lens pulling.
+ */
+export function raycastFractalSurface(
+  cam: {pos: Vec3; yaw: number; pitch: number; roll?: number},
+  normX: number,
+  normY: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  realmId: RealmId,
+  params: FractalParams,
+): SurfaceRaycastHit {
+  const w = Math.max(1, viewportWidth);
+  const h = Math.max(1, viewportHeight);
+  const minRes = Math.min(w, h);
+  const fragX = clamp(normX, 0, 1) * w;
+  // Flip Y to match GLSL bottom-left gl_FragCoord convention
+  const fragY = (1 - clamp(normY, 0, 1)) * h;
+  const uvX = (fragX - 0.5 * w) / minRes;
+  const uvY = (fragY - 0.5 * h) / minRes;
+
+  const {forward, right, up} = getCameraBasis(cam.yaw, cam.pitch, cam.roll ?? 0);
+  const fov = 1.25;
+  let rdx = forward.x * fov + right.x * uvX + up.x * uvY;
+  let rdy = forward.y * fov + right.y * uvX + up.y * uvY;
+  let rdz = forward.z * fov + right.z * uvX + up.z * uvY;
+  const rdLen = Math.hypot(rdx, rdy, rdz) || 1;
+  rdx /= rdLen;
+  rdy /= rdLen;
+  rdz /= rdLen;
+
+  const FAR_DIST = 11.5;
+  let t = 0.02;
+  let maxDist = FAR_DIST;
+
+  // Match GLSL bounding sphere skip for bounded realms (Mandelbulb & Menger)
+  if (realmId === 'mandelbulb' || realmId === 'menger') {
+    const b = cam.pos.x * rdx + cam.pos.y * rdy + cam.pos.z * rdz;
+    const c = cam.pos.x * cam.pos.x + cam.pos.y * cam.pos.y + cam.pos.z * cam.pos.z - 2.08 * 2.08;
+    const disc = b * b - c;
+    if (disc < 0) {
+      return {
+        hit: false,
+        distance: FAR_DIST,
+        point: {
+          x: cam.pos.x + rdx * FAR_DIST,
+          y: cam.pos.y + rdy * FAR_DIST,
+          z: cam.pos.z + rdz * FAR_DIST,
+        },
+      };
+    }
+    const sqrtDisc = Math.sqrt(disc);
+    t = Math.max(0.02, -b - sqrtDisc);
+    maxDist = Math.min(FAR_DIST, -b + sqrtDisc);
+  }
+
+  for (let i = 0; i < 84; i++) {
+    const px = cam.pos.x + rdx * t;
+    const py = cam.pos.y + rdy * t;
+    const pz = cam.pos.z + rdz * t;
+    const d = estimateFractalDistance({x: px, y: py, z: pz}, realmId, params);
+    const eps = Math.max(0.0025, t * 0.0022);
+    if (d < eps) {
+      return {
+        hit: true,
+        distance: t,
+        point: {x: px, y: py, z: pz},
+      };
+    }
+    t += Math.max(d * 0.9, 0.002);
+    if (t > maxDist) break;
+  }
+
+  return {
+    hit: false,
+    distance: FAR_DIST,
+    point: {
+      x: cam.pos.x + rdx * FAR_DIST,
+      y: cam.pos.y + rdy * FAR_DIST,
+      z: cam.pos.z + rdz * FAR_DIST,
+    },
+  };
+}
+

@@ -1,5 +1,6 @@
-import {Camera, Gamepad2, Pause, RotateCcw, Volume2, VolumeX} from 'lucide-react';
+import {Camera, Check, Gamepad2, Link2, Pause, RotateCcw, Volume2, VolumeX} from 'lucide-react';
 import {formatCoord} from '../fractal/math';
+import type {CinemaFocusState} from '../fractal/progressive';
 import type {FractalRealm} from '../fractal/realms';
 import type {CameraTelemetry, GamepadConnectionInfo} from './FractalCanvas';
 
@@ -7,9 +8,13 @@ interface HudChromeProps {
   realm: FractalRealm;
   telemetry: CameraTelemetry;
   gamepad: GamepadConnectionInfo;
+  cinemaFocus: CinemaFocusState;
+  linkCopied: boolean;
   muted: boolean;
   hudVisible: boolean;
   paused: boolean;
+  onClearFocus: () => void;
+  onCopyShareLink: () => void;
   onCapturePostcard: () => void;
   onToggleMute: () => void;
   onResetCamera: () => void;
@@ -21,9 +26,13 @@ export function HudChrome({
   realm,
   telemetry,
   gamepad,
+  cinemaFocus,
+  linkCopied,
   muted,
   hudVisible,
   paused,
+  onClearFocus,
+  onCopyShareLink,
   onCapturePostcard,
   onToggleMute,
   onResetCamera,
@@ -88,11 +97,47 @@ export function HudChrome({
                 <span className="text-[#79859c]">Clearance </span>
                 <span className="text-[#c8d1e1]">{telemetry.surfaceDistance.toFixed(2)}</span>
               </span>
+              {cinemaFocus.locked && (
+                <>
+                  <span aria-hidden="true" className="text-white/22">
+                    ·
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="hud-focus-lock"
+                    onClick={onClearFocus}
+                    title="Click to release cinema focus back to auto"
+                    className="text-[#e2a854] hover:text-[#f4d08c] transition-colors duration-150 cursor-pointer"
+                  >
+                    Focus {cinemaFocus.focusDist.toFixed(2)}m f/{cinemaFocus.fStop.toFixed(1)} ×
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
           {/* Top-Right Compact Utility Buttons */}
           <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              tabIndex={-1}
+              data-testid="hud-share-link-btn"
+              aria-label={linkCopied ? 'Coordinate link copied' : 'Copy shareable coordinate link (L)'}
+              title={linkCopied ? 'Link copied' : 'Copy coordinate link (L)'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onCopyShareLink();
+              }}
+              className={`flex h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-lg border border-white/11 transition-colors duration-150 cursor-pointer ${
+                linkCopied
+                  ? 'text-[#e2a854] border-[#e2a854]/45'
+                  : 'text-[#dce3ef] hover:text-white hover:bg-[#19202e]'
+              }`}
+              style={{backgroundColor: 'rgba(11, 14, 21, 0.84)'}}
+            >
+              {linkCopied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
+            </button>
+
             <button
               type="button"
               tabIndex={-1}

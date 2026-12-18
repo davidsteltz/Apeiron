@@ -318,8 +318,11 @@ uniform vec3 uColorSky;
 // Multi-pass Depth Pre-Pass, Progressive Supersampling & Macro DoF uniforms
 uniform sampler2D uDepthTex;
 uniform vec2 uDepthInvRes;
+uniform vec2 uDepthUvScale;
 uniform int uUseDepthPrepass;
 uniform sampler2D uPrevAccum;
+uniform vec2 uAccumUvScale;
+uniform vec2 uAccumUvMax;
 uniform float uBlendWeight;
 uniform int uSampleIndex;
 uniform vec2 uJitter;
@@ -893,17 +896,20 @@ void main() {
   #endif
 
   // Jump past empty air using a conservative 3x3 minimum across the quarter-res depth pre-pass
-  if (shouldMarch && uUseDepthPrepass == 1) {
+  // (automatically bypassed on wide-open cinema bokeh passes where aperture rays span beyond pinhole cones)
+  if (shouldMarch && uUseDepthPrepass == 1 && uDofAperture <= 0.011) {
     vec2 duv = uDepthInvRes * 1.15;
-    float dC  = decodeDepthRG(texture(uDepthTex, vUv).rg);
-    float dL  = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2(-duv.x, 0.0), 0.0, 1.0)).rg);
-    float dR  = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2( duv.x, 0.0), 0.0, 1.0)).rg);
-    float dD  = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2(0.0, -duv.y), 0.0, 1.0)).rg);
-    float dU  = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2(0.0,  duv.y), 0.0, 1.0)).rg);
-    float dTL = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2(-duv.x,  duv.y), 0.0, 1.0)).rg);
-    float dTR = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2( duv.x,  duv.y), 0.0, 1.0)).rg);
-    float dBL = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2(-duv.x, -duv.y), 0.0, 1.0)).rg);
-    float dBR = decodeDepthRG(texture(uDepthTex, clamp(vUv + vec2( duv.x, -duv.y), 0.0, 1.0)).rg);
+    vec2 dBase = vUv * uDepthUvScale;
+    vec2 dMax = max(vec2(0.0), uDepthUvScale - uDepthInvRes * 0.5);
+    float dC  = decodeDepthRG(texture(uDepthTex, clamp(dBase, vec2(0.0), dMax)).rg);
+    float dL  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(-duv.x, 0.0), vec2(0.0), dMax)).rg);
+    float dR  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2( duv.x, 0.0), vec2(0.0), dMax)).rg);
+    float dD  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(0.0, -duv.y), vec2(0.0), dMax)).rg);
+    float dU  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(0.0,  duv.y), vec2(0.0), dMax)).rg);
+    float dTL = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(-duv.x,  duv.y), vec2(0.0), dMax)).rg);
+    float dTR = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2( duv.x,  duv.y), vec2(0.0), dMax)).rg);
+    float dBL = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(-duv.x, -duv.y), vec2(0.0), dMax)).rg);
+    float dBR = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2( duv.x, -duv.y), vec2(0.0), dMax)).rg);
     float minCross = min(dC, min(min(dL, dR), min(dD, dU)));
     float minDiag = min(min(dTL, dTR), min(dBL, dBR));
     float minPreDepth = min(minCross, minDiag);
@@ -1064,7 +1070,8 @@ void main() {
   // Progressive linear HDR accumulation blend
   vec3 finalLinear = max(col, vec3(0.0));
   if (uBlendWeight < 0.999) {
-    vec3 prevLinear = decodeAccum(texture(uPrevAccum, vUv).rgb);
+    vec2 prevUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
+    vec3 prevLinear = decodeAccum(texture(uPrevAccum, prevUv).rgb);
     finalLinear = mix(prevLinear, finalLinear, clamp(uBlendWeight, 0.0, 1.0));
   }
 
@@ -1081,6 +1088,8 @@ out vec4 outColor;
 
 uniform sampler2D uAccumTex;
 uniform vec2 uResolution;
+uniform vec2 uAccumUvScale;
+uniform vec2 uAccumUvMax;
 uniform float uExposure;
 uniform int uUseHdrFallback;
 
@@ -1111,20 +1120,21 @@ vec3 acesToneMap(vec3 x) {
 
 void main() {
   vec2 invRes = 1.0 / max(uResolution, vec2(1.0));
-  vec3 center = decodeAccum(texture(uAccumTex, vUv).rgb);
+  vec2 srcUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
+  vec3 center = decodeAccum(texture(uAccumTex, srcUv).rgb);
 
   // Whisper-soft dual-ring optical micro-bloom on bright HDR specular glints & horizon sun
   vec2 d1 = invRes * 1.85;
   vec2 d2 = invRes * 4.25;
   vec3 bloom = vec3(0.0);
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2( d1.x,  d1.y), 0.0, 1.0)).rgb)) * 0.16;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2(-d1.x,  d1.y), 0.0, 1.0)).rgb)) * 0.16;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2( d1.x, -d1.y), 0.0, 1.0)).rgb)) * 0.16;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2(-d1.x, -d1.y), 0.0, 1.0)).rgb)) * 0.16;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2( d2.x,  0.0), 0.0, 1.0)).rgb)) * 0.09;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2(-d2.x,  0.0), 0.0, 1.0)).rgb)) * 0.09;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2( 0.0,  d2.y), 0.0, 1.0)).rgb)) * 0.09;
-  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(vUv + vec2( 0.0, -d2.y), 0.0, 1.0)).rgb)) * 0.09;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2( d1.x,  d1.y), vec2(0.0), uAccumUvMax)).rgb)) * 0.16;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2(-d1.x,  d1.y), vec2(0.0), uAccumUvMax)).rgb)) * 0.16;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2( d1.x, -d1.y), vec2(0.0), uAccumUvMax)).rgb)) * 0.16;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2(-d1.x, -d1.y), vec2(0.0), uAccumUvMax)).rgb)) * 0.16;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2( d2.x,  0.0), vec2(0.0), uAccumUvMax)).rgb)) * 0.09;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2(-d2.x,  0.0), vec2(0.0), uAccumUvMax)).rgb)) * 0.09;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2( 0.0,  d2.y), vec2(0.0), uAccumUvMax)).rgb)) * 0.09;
+  bloom += extractBloom(decodeAccum(texture(uAccumTex, clamp(srcUv + vec2( 0.0, -d2.y), vec2(0.0), uAccumUvMax)).rgb)) * 0.09;
 
   vec3 col = center + bloom * 0.20;
 

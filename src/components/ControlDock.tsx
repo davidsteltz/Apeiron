@@ -7,12 +7,14 @@ import {
   type EnvironmentSettings,
   type PalettePresetId,
 } from '../fractal/environment';
+import type {CinemaFocusState} from '../fractal/progressive';
 import {
   FRACTAL_REALMS,
   type FractalParams,
   type FractalRealm,
   type RealmId,
 } from '../fractal/realms';
+import {getVistasForRealm, type CuratedVista} from '../fractal/vistas';
 import type {FlightSettings, GamepadConnectionInfo} from './FractalCanvas';
 
 export type DockTab = 'realms' | 'shape' | 'environment' | 'controls';
@@ -23,13 +25,17 @@ interface ControlDockProps {
   collapsed: boolean;
   onToggleCollapsed: () => void;
   realm: FractalRealm;
+  activeVistaId: string | null;
   onSelectRealm: (id: RealmId) => void;
+  onSelectVista: (vista: CuratedVista) => void;
   params: FractalParams;
   onChangeParams: (next: FractalParams) => void;
   onResetParams: () => void;
   environment: EnvironmentSettings;
   onChangeEnvironment: (next: EnvironmentSettings) => void;
   onResetEnvironment: () => void;
+  cinemaFocus: CinemaFocusState;
+  onChangeCinemaFocus: (next: CinemaFocusState) => void;
   flightSettings: FlightSettings;
   onChangeFlightSettings: (next: FlightSettings) => void;
   onResetFlightSettings: () => void;
@@ -38,6 +44,8 @@ interface ControlDockProps {
   onToggleTouchPad: () => void;
   autoOrbit: boolean;
   onToggleAutoOrbit: () => void;
+  livingDrift: boolean;
+  onToggleLivingDrift: () => void;
 }
 
 export function ControlDock({
@@ -46,13 +54,17 @@ export function ControlDock({
   collapsed,
   onToggleCollapsed,
   realm,
+  activeVistaId,
   onSelectRealm,
+  onSelectVista,
   params,
   onChangeParams,
   onResetParams,
   environment,
   onChangeEnvironment,
   onResetEnvironment,
+  cinemaFocus,
+  onChangeCinemaFocus,
   flightSettings,
   onChangeFlightSettings,
   onResetFlightSettings,
@@ -61,6 +73,8 @@ export function ControlDock({
   onToggleTouchPad,
   autoOrbit,
   onToggleAutoOrbit,
+  livingDrift,
+  onToggleLivingDrift,
 }: ControlDockProps) {
   const handleSelectPalette = (presetId: PalettePresetId) => {
     onChangeEnvironment(applyPalettePreset(environment, presetId));
@@ -187,41 +201,73 @@ export function ControlDock({
               </div>
             </div>
 
-            {/* Tab 1: Fractal Realms */}
+            {/* Tab 1: Fractal Realms & Hand-Scouted Curated Vistas */}
             {activeTab === 'realms' && (
-              <div className="mt-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {FRACTAL_REALMS.map((item) => {
-                  const selected = item.id === realm.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onSelectRealm(item.id)}
-                      aria-pressed={selected}
-                      className={`group flex flex-col items-start text-left rounded-lg px-3.5 py-2.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a854] ${
-                        selected
-                          ? 'bg-[#19202e] border-[#e2a854]/60 text-white'
-                          : 'bg-[#0d1119] border-white/8 text-[#c3ccdc] hover:bg-[#141a26] hover:text-white'
-                      }`}
-                    >
-                      <span className="font-display text-xs sm:text-[13.5px] leading-tight tracking-[-0.012em] truncate w-full">
-                        {item.name}
-                      </span>
-                      <span className="mt-1 text-[11px] text-[#8a96ab] font-mono-tabular tracking-[0.01em] truncate w-full">
-                        {item.formula}
-                      </span>
-                      <span
-                        aria-hidden="true"
-                        className="mt-2 h-0.5 rounded-full transition-opacity duration-150"
-                        style={{
-                          width: selected ? '100%' : '24px',
-                          backgroundColor: item.accentHex,
-                          opacity: selected ? 1 : 0.45,
-                        }}
-                      />
-                    </button>
-                  );
-                })}
+              <div className="mt-3.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {FRACTAL_REALMS.map((item) => {
+                    const selected = item.id === realm.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onSelectRealm(item.id)}
+                        aria-pressed={selected}
+                        className={`group flex flex-col items-start text-left rounded-lg px-3.5 py-2.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a854] ${
+                          selected
+                            ? 'bg-[#19202e] border-[#e2a854]/60 text-white'
+                            : 'bg-[#0d1119] border-white/8 text-[#c3ccdc] hover:bg-[#141a26] hover:text-white'
+                        }`}
+                      >
+                        <span className="font-display text-xs sm:text-[13.5px] leading-tight tracking-[-0.012em] truncate w-full">
+                          {item.name}
+                        </span>
+                        <span className="mt-1 text-[11px] text-[#8a96ab] font-mono-tabular tracking-[0.01em] truncate w-full">
+                          {item.formula}
+                        </span>
+                        <span
+                          aria-hidden="true"
+                          className="mt-2 h-0.5 rounded-full transition-opacity duration-150"
+                          style={{
+                            width: selected ? '100%' : '24px',
+                            backgroundColor: item.accentHex,
+                            opacity: selected ? 1 : 0.45,
+                          }}
+                        />
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Quiet Curated Vistas bar for the active realm */}
+                <div className="mt-3 pt-2.5 border-t border-white/8 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-mono-tabular text-[#7d899f] mr-1">
+                      Vistas
+                    </span>
+                    {getVistasForRealm(realm.id).map((vista) => {
+                      const active = activeVistaId === vista.id;
+                      return (
+                        <button
+                          key={vista.id}
+                          type="button"
+                          onClick={() => onSelectVista(vista)}
+                          aria-pressed={active}
+                          className={`px-2.5 py-1 rounded-md text-xs border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa] font-medium'
+                              : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white hover:bg-[#141a26]'
+                          }`}
+                        >
+                          {vista.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <span className="hidden md:inline text-[11px] font-mono-tabular text-[#7d899f]">
+                    Click any surface to rack cinema focus
+                  </span>
+                </div>
               </div>
             )}
 
@@ -291,19 +337,37 @@ export function ControlDock({
                 </div>
 
                 <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/8">
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoOrbit}
-                    onClick={onToggleAutoOrbit}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                      autoOrbit
-                        ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
-                        : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                    }`}
-                  >
-                    Auto-Orbit: {autoOrbit ? 'On' : 'Off'}
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={autoOrbit}
+                      onClick={onToggleAutoOrbit}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                        autoOrbit
+                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
+                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                      }`}
+                    >
+                      Auto-Orbit: {autoOrbit ? 'On' : 'Off'}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      data-testid="living-drift-toggle"
+                      aria-checked={livingDrift}
+                      onClick={onToggleLivingDrift}
+                      title="Slow golden-hour sun sweep and gentle fractal breathing"
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                        livingDrift
+                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
+                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                      }`}
+                    >
+                      Living Drift: {livingDrift ? 'On' : 'Off'}
+                    </button>
+                  </div>
 
                   <button
                     type="button"
@@ -493,28 +557,57 @@ export function ControlDock({
                     })}
                   </div>
 
-                  <label className="flex flex-col gap-1 sm:w-48 shrink-0">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Surface Relief</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {Math.round(environment.textureStrength * 100)}%
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+                    <label className="flex flex-col gap-1 sm:w-36 shrink-0">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
+                        <span>Surface Relief</span>
+                        <span className="font-mono-tabular text-[#e2a854]">
+                          {Math.round(environment.textureStrength * 100)}%
+                        </span>
                       </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0}
-                      max={1}
-                      step={0.02}
-                      value={environment.textureStrength}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          textureStrength: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={environment.textureStrength}
+                        onChange={(e) =>
+                          onChangeEnvironment({
+                            ...environment,
+                            textureStrength: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label
+                      className="flex flex-col gap-1 sm:w-36 shrink-0"
+                      title="Cinema lens aperture for tap-to-focus depth of field (lower f-stop = deeper bokeh)"
+                    >
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
+                        <span>Lens Aperture</span>
+                        <span className="font-mono-tabular text-[#e2a854]">
+                          f/{cinemaFocus.fStop.toFixed(1)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        data-testid="cinema-aperture-slider"
+                        className="fractal-slider w-full"
+                        min={1.4}
+                        max={16}
+                        step={0.2}
+                        value={cinemaFocus.fStop}
+                        onChange={(e) =>
+                          onChangeCinemaFocus({
+                            ...cinemaFocus,
+                            fStop: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
                 </div>
 
                 {/* Curated Palettes & Custom Color Swatches */}

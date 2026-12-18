@@ -1,4 +1,4 @@
-import {Check, Copy, Download, X} from 'lucide-react';
+import {Check, Copy, Download, Link2, X} from 'lucide-react';
 import {useEffect, useMemo, useState} from 'react';
 import {
   buildPostcardFilename,
@@ -10,12 +10,16 @@ import {
 interface PostcardModalProps {
   sourceCanvas: HTMLCanvasElement;
   metadata: PostcardMetadata;
+  linkCopied?: boolean;
+  onCopyShareLink?: () => void;
   onClose: () => void;
 }
 
 export function PostcardModal({
   sourceCanvas,
   metadata,
+  linkCopied = false,
+  onCopyShareLink,
   onClose,
 }: PostcardModalProps) {
   const [style, setStyle] = useState<PostcardStyle>('postcard');
@@ -191,6 +195,26 @@ export function PostcardModal({
           )}
 
           <div className="flex items-center justify-end gap-2 shrink-0">
+            {onCopyShareLink && (
+              <button
+                type="button"
+                onClick={onCopyShareLink}
+                className="flex items-center gap-1.5 px-3 py-2.5 rounded-lg bg-[#181e2c] hover:bg-[#222a3d] text-[#edf0f5] border border-white/12 font-medium text-xs sm:text-sm transition-colors duration-150 whitespace-nowrap cursor-pointer"
+              >
+                {linkCopied ? (
+                  <>
+                    <Check className="h-4 w-4 text-[#e2a854]" aria-hidden="true" />
+                    <span>Link Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="h-4 w-4" aria-hidden="true" />
+                    <span>Share Link</span>
+                  </>
+                )}
+              </button>
+            )}
+
             {canCopyImage && (
               <button
                 type="button"

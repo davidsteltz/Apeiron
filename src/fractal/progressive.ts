@@ -10,6 +10,19 @@ export interface AutoDofParams {
   aperture: number;
 }
 
+export interface CinemaFocusState {
+  locked: boolean;
+  focusDist: number;
+  /** Photographic f-stop (1.4 = dreamy shallow cinema bokeh .. 16 = deep sharp focus) */
+  fStop: number;
+}
+
+export const DEFAULT_CINEMA_FOCUS: CinemaFocusState = {
+  locked: false,
+  focusDist: 2.2,
+  fStop: 2.2,
+};
+
 /**
  * Computes the deterministic radical-inverse Halton sequence value in [0, 1)
  * for low-discrepancy sub-pixel anti-aliasing and aperture sampling.
@@ -37,7 +50,8 @@ export function getSubpixelJitter(sampleIndex: number): [number, number] {
 }
 
 /**
- * Maps a Halton(5, 7) pair uniformly onto the unit lens aperture disc for smooth macro bokeh.
+ * Maps a Halton(5, 7) pair uniformly onto the unit lens aperture disc for smooth cinema bokeh.
+ * Uses concentric disc mapping for crisp circular optical bokeh with minimal clumping.
  */
 export function getApertureOffset(sampleIndex: number): [number, number] {
   if (sampleIndex <= 0) return [0, 0];
@@ -49,20 +63,47 @@ export function getApertureOffset(sampleIndex: number): [number, number] {
 }
 
 /**
- * Computes subtle automatic macro Depth-of-Field parameters:
- * - Zero blur while flying or viewing wide architectural vistas
- * - Gentle photographic bokeh only when settled close to intricate fractal surfaces
+ * Converts a photographic f-stop (1.4 .. 16) and focal distance into a physically calibrated
+ * world-space thin-lens aperture radius so shallow DoF reads naturally at both macro and vista scales.
+ */
+export function fStopToWorldAperture(fStop: number, focusDist: number): number {
+  const safeF = Math.max(1.2, Math.min(16, fStop));
+  if (safeF >= 15.5) return 0;
+  // Scale aperture proportionally with focal distance (clamped) so bokeh feels consistent across scales
+  const distScale = Math.max(0.45, Math.min(2.3, focusDist * 0.62));
+  const raw = (0.036 / safeF) * distScale;
+  return Math.max(0, Math.min(0.056, raw));
+}
+
+/**
+ * Computes Depth-of-Field parameters for both automatic exploration and locked Tap-to-Focus cinema mode:
+ * - While moving in auto mode: zero blur for razor-sharp responsive flight
+ * - When stationary in auto mode: gentle macro bokeh only when hovering close to intricate detail
+ * - When Cinema Focus is locked (user tapped a surface): photographic thin-lens bokeh driven by f-stop
+ *   around the exact locked focal distance, active immediately on sample 1+!
  */
 export function computeAutoDof(
   surfaceDistance: number,
   isMoving: boolean,
   sampleIndex: number,
+  manualFocus?: CinemaFocusState,
 ): AutoDofParams {
+  if (manualFocus?.locked) {
+    const focusDist = Math.max(0.16, Math.min(manualFocus.focusDist, 10.5));
+    if (isMoving || sampleIndex <= 0) {
+      return {focusDist, aperture: 0};
+    }
+    return {
+      focusDist,
+      aperture: fStopToWorldAperture(manualFocus.fStop, focusDist),
+    };
+  }
+
   const focusDist = Math.max(0.18, Math.min(surfaceDistance * 1.05, 6.0));
   if (isMoving || sampleIndex <= 0) {
     return {focusDist, aperture: 0};
   }
-  // Smoothly ramp macro bokeh only when hovering within ~1.35 units of surface detail
+  // Smoothly ramp automatic macro bokeh only when hovering within ~1.35 units of surface detail
   const closeness = Math.max(0, Math.min(1, (1.35 - surfaceDistance) / 1.1));
   const smooth = closeness * closeness * (3 - 2 * closeness);
   const aperture = smooth * 0.0085;

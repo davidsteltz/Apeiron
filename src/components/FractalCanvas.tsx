@@ -1,4 +1,5 @@
 import {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
+import {computeLivingDrift} from '../fractal/drift';
 import {
   hexToRgb01,
   resolveMaterialShaderIndex,
@@ -18,7 +19,9 @@ import {
   clamp,
   computeOrbitCamera,
   createCameraState,
+  damp,
   getCameraBasis,
+  raycastFractalSurface,
   stepFlightCamera,
   type CameraState,
 } from '../fractal/math';
@@ -33,8 +36,9 @@ import {
   getApertureOffset,
   getSubpixelJitter,
   stepProgressiveSample,
+  type CinemaFocusState,
 } from '../fractal/progressive';
-import {getRealmById, type FractalParams, type RealmId} from '../fractal/realms';
+import {getRealmById, type FractalParams, type RealmId, type Vec3} from '../fractal/realms';
 import {
   createDepthPrepassShaderSource,
   createFragmentShaderSource,
@@ -73,20 +77,40 @@ export interface GamepadConnectionInfo {
   name: string;
 }
 
+export interface CameraPose {
+  pos: Vec3;
+  yaw: number;
+  pitch: number;
+}
+
+export interface FocusPullEvent {
+  hit: boolean;
+  focusDist: number;
+  screenX: number;
+  screenY: number;
+}
+
 export interface FractalCanvasHandle {
   resetCamera: (instant?: boolean) => void;
+  glideToPose: (target: CameraPose, instant?: boolean) => void;
+  getCameraPose: () => CameraPose;
   setTouchFlightInput: (input: TouchFlightInput) => void;
   captureFrame: () => HTMLCanvasElement | null;
 }
 
 interface FractalCanvasProps {
   realmId: RealmId;
+  initialPose?: CameraPose;
   params: FractalParams;
   environment: EnvironmentSettings;
+  cinemaFocus: CinemaFocusState;
   flightSettings: FlightSettings;
   mode: 'title' | 'playing' | 'paused';
   autoOrbit: boolean;
+  livingDrift: boolean;
   onTelemetry?: (telemetry: CameraTelemetry) => void;
+  onFocusPull?: (event: FocusPullEvent) => void;
+  onPoseSettled?: (pose: CameraPose) => void;
   onGamepadStatus?: (status: GamepadConnectionInfo) => void;
   onGamepadAction?: (actions: GamepadButtonActions) => void;
   onTouchDetected?: () => void;
@@ -128,8 +152,11 @@ interface CompiledMainProgram {
   locColorSky: WebGLUniformLocation | null;
   locDepthTex: WebGLUniformLocation | null;
   locDepthInvRes: WebGLUniformLocation | null;
+  locDepthUvScale: WebGLUniformLocation | null;
   locUseDepthPrepass: WebGLUniformLocation | null;
   locPrevAccum: WebGLUniformLocation | null;
+  locAccumUvScale: WebGLUniformLocation | null;
+  locAccumUvMax: WebGLUniformLocation | null;
   locBlendWeight: WebGLUniformLocation | null;
   locSampleIndex: WebGLUniformLocation | null;
   locJitter: WebGLUniformLocation | null;
@@ -143,6 +170,8 @@ interface CompiledPresentProgram {
   program: WebGLProgram;
   locAccumTex: WebGLUniformLocation | null;
   locResolution: WebGLUniformLocation | null;
+  locAccumUvScale: WebGLUniformLocation | null;
+  locAccumUvMax: WebGLUniformLocation | null;
   locExposure: WebGLUniformLocation | null;
   locUseHdrFallback: WebGLUniformLocation | null;
 }
@@ -258,8 +287,11 @@ function buildMainProgram(
     locColorSky: gl.getUniformLocation(program, 'uColorSky'),
     locDepthTex: gl.getUniformLocation(program, 'uDepthTex'),
     locDepthInvRes: gl.getUniformLocation(program, 'uDepthInvRes'),
+    locDepthUvScale: gl.getUniformLocation(program, 'uDepthUvScale'),
     locUseDepthPrepass: gl.getUniformLocation(program, 'uUseDepthPrepass'),
     locPrevAccum: gl.getUniformLocation(program, 'uPrevAccum'),
+    locAccumUvScale: gl.getUniformLocation(program, 'uAccumUvScale'),
+    locAccumUvMax: gl.getUniformLocation(program, 'uAccumUvMax'),
     locBlendWeight: gl.getUniformLocation(program, 'uBlendWeight'),
     locSampleIndex: gl.getUniformLocation(program, 'uSampleIndex'),
     locJitter: gl.getUniformLocation(program, 'uJitter'),
@@ -280,6 +312,8 @@ function buildPresentProgram(
     program,
     locAccumTex: gl.getUniformLocation(program, 'uAccumTex'),
     locResolution: gl.getUniformLocation(program, 'uResolution'),
+    locAccumUvScale: gl.getUniformLocation(program, 'uAccumUvScale'),
+    locAccumUvMax: gl.getUniformLocation(program, 'uAccumUvMax'),
     locExposure: gl.getUniformLocation(program, 'uExposure'),
     locUseHdrFallback: gl.getUniformLocation(program, 'uUseHdrFallback'),
   };
@@ -342,12 +376,17 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
   function FractalCanvas(
     {
       realmId,
+      initialPose,
       params,
       environment,
+      cinemaFocus,
       flightSettings,
       mode,
       autoOrbit,
+      livingDrift,
       onTelemetry,
+      onFocusPull,
+      onPoseSettled,
       onGamepadStatus,
       onGamepadAction,
       onTouchDetected,
@@ -362,10 +401,14 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       realmId,
       params,
       environment,
+      cinemaFocus,
       flightSettings,
       mode,
       autoOrbit,
+      livingDrift,
       onTelemetry,
+      onFocusPull,
+      onPoseSettled,
       onGamepadStatus,
       onGamepadAction,
       onTouchDetected,
@@ -374,10 +417,14 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       realmId,
       params,
       environment,
+      cinemaFocus,
       flightSettings,
       mode,
       autoOrbit,
+      livingDrift,
       onTelemetry,
+      onFocusPull,
+      onPoseSettled,
       onGamepadStatus,
       onGamepadAction,
       onTouchDetected,
@@ -385,7 +432,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
     const initialRealm = getRealmById(realmId);
     const cameraRef = useRef<CameraState>(
-      createCameraState(initialRealm.spawnPos, initialRealm.spawnYaw, initialRealm.spawnPitch),
+      createCameraState(
+        initialPose?.pos ?? initialRealm.spawnPos,
+        initialPose?.yaw ?? initialRealm.spawnYaw,
+        initialPose?.pitch ?? initialRealm.spawnPitch,
+      ),
     );
     const lastRealmRef = useRef<RealmId>(realmId);
     const keysRef = useRef<Set<string>>(new Set());
@@ -395,11 +446,18 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     const wheelPendingRef = useRef<number>(0);
     const touchPanPendingRef = useRef<{right: number; up: number}>({right: 0, up: 0});
     const touchFlightRef = useRef<TouchFlightInput>({...EMPTY_TOUCH_FLIGHT});
-    // Smooth glide target when resetting camera in-flight (cancelled instantly by user input)
-    const resetGlideRef = useRef<{active: boolean; remaining: number}>({
+    // Smooth glide target for camera resets and curated vistas (cancelled instantly by user input)
+    const glideTargetRef = useRef<{active: boolean; remaining: number; target: CameraPose | null}>({
       active: false,
       remaining: 0,
+      target: null,
     });
+    // Live cinema focus rack state for smooth focal plane transitions
+    const rackedFocusDistRef = useRef<number>(cinemaFocus.focusDist);
+    const wasFocusLockedRef = useRef<boolean>(cinemaFocus.locked);
+    // Live drifted parameters (updated at 60fps when Living Drift is active without React state churn)
+    const driftTimeRef = useRef<number>(0);
+    const effectivePowerRef = useRef<number>(params.power);
     const captureFnRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
 
     // Reset camera cleanly when switching fractal realms
@@ -411,7 +469,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         pointerPendingRef.current = {yaw: 0, pitch: 0};
         wheelPendingRef.current = 0;
         touchPanPendingRef.current = {right: 0, up: 0};
-        resetGlideRef.current = {active: false, remaining: 0};
+        glideTargetRef.current = {active: false, remaining: 0, target: null};
       }
     }, [realmId]);
 
@@ -422,13 +480,37 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           pointerPendingRef.current = {yaw: 0, pitch: 0};
           wheelPendingRef.current = 0;
           touchPanPendingRef.current = {right: 0, up: 0};
+          const realm = getRealmById(propsRef.current.realmId);
+          const pose: CameraPose = {
+            pos: realm.spawnPos,
+            yaw: realm.spawnYaw,
+            pitch: realm.spawnPitch,
+          };
           if (instant) {
-            const realm = getRealmById(propsRef.current.realmId);
-            cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
-            resetGlideRef.current = {active: false, remaining: 0};
+            cameraRef.current = createCameraState(pose.pos, pose.yaw, pose.pitch);
+            glideTargetRef.current = {active: false, remaining: 0, target: null};
           } else {
-            resetGlideRef.current = {active: true, remaining: 0.95};
+            glideTargetRef.current = {active: true, remaining: 1.05, target: pose};
           }
+        },
+        glideToPose: (target: CameraPose, instant = false) => {
+          pointerPendingRef.current = {yaw: 0, pitch: 0};
+          wheelPendingRef.current = 0;
+          touchPanPendingRef.current = {right: 0, up: 0};
+          if (instant) {
+            cameraRef.current = createCameraState(target.pos, target.yaw, target.pitch);
+            glideTargetRef.current = {active: false, remaining: 0, target: null};
+          } else {
+            glideTargetRef.current = {active: true, remaining: 1.25, target};
+          }
+        },
+        getCameraPose: () => {
+          const c = cameraRef.current;
+          return {
+            pos: {x: c.pos.x, y: c.pos.y, z: c.pos.z},
+            yaw: c.yaw,
+            pitch: c.pitch,
+          };
         },
         setTouchFlightInput: (input: TouchFlightInput) => {
           touchFlightRef.current = input;
@@ -568,15 +650,22 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       canvas.addEventListener('webglcontextlost', handleContextLost);
       canvas.addEventListener('webglcontextrestored', handleContextRestored);
 
-      const getMaxHardwareScale = () => Math.min(window.devicePixelRatio || 1, 1.4);
-      let scaleState = createDynamicScaleState(isSoftwareGl ? 0.48 : getMaxHardwareScale());
+      const getFullDisplayScale = () =>
+        isSoftwareGl ? 0.48 : Math.min(window.devicePixelRatio || 1, 1.35);
 
-      const applyCanvasSize = (renderScale: number) => {
+      // Dynamic viewport ratio in [0.62, 1.0]: scales active render sub-rect inside pre-allocated FBOs
+      // with zero canvas resizes, zero GPU texture reallocations, and zero pipeline stalls
+      let scaleState = createDynamicScaleState(1.0);
+      let activeRenderW = 320;
+      let activeRenderH = 180;
+
+      const syncFullCanvasSize = () => {
         const rect = canvas.getBoundingClientRect();
         const cssW = Math.max(1, Math.floor(rect.width));
         const cssH = Math.max(1, Math.floor(rect.height));
-        const w = Math.max(320, Math.floor(cssW * renderScale));
-        const h = Math.max(180, Math.floor(cssH * renderScale));
+        const displayScale = getFullDisplayScale();
+        const w = Math.max(320, Math.floor(cssW * displayScale));
+        const h = Math.max(180, Math.floor(cssH * displayScale));
         if (canvas.width !== w || canvas.height !== h || !accumTargets[0]) {
           canvas.width = w;
           canvas.height = h;
@@ -584,12 +673,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         }
       };
 
-      applyCanvasSize(scaleState.scale);
+      syncFullCanvasSize();
       const resizeObserver = new ResizeObserver(() => {
-        if (!isSoftwareGl) {
-          scaleState.scale = Math.min(scaleState.scale, getMaxHardwareScale());
-        }
-        applyCanvasSize(scaleState.scale);
+        syncFullCanvasSize();
       });
       resizeObserver.observe(canvas);
 
@@ -617,6 +703,15 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         touchFlightRef.current = {...EMPTY_TOUCH_FLIGHT};
       };
 
+      // Tap-to-Focus gesture tracker (distinguishes crisp click/tap from camera look drag)
+      let tapCandidate: {
+        pointerId: number;
+        startX: number;
+        startY: number;
+        startTime: number;
+        maxMove: number;
+      } | null = null;
+
       const onPointerDown = (e: PointerEvent) => {
         if (propsRef.current.mode !== 'playing') return;
         if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -624,7 +719,22 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           propsRef.current.onTouchDetected?.();
         }
         activePointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
-        canvas.setPointerCapture?.(e.pointerId);
+        try {
+          canvas.setPointerCapture?.(e.pointerId);
+        } catch {
+          // Ignore NotFoundError on synthetic or already-ended pointers
+        }
+        if (activePointersRef.current.size === 1) {
+          tapCandidate = {
+            pointerId: e.pointerId,
+            startX: e.clientX,
+            startY: e.clientY,
+            startTime: performance.now(),
+            maxMove: 0,
+          };
+        } else {
+          tapCandidate = null;
+        }
       };
       const onPointerMove = (e: PointerEvent) => {
         const pointers = activePointersRef.current;
@@ -632,6 +742,14 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         if (!prev) return;
 
         const nextPoint: TouchPoint = {x: e.clientX, y: e.clientY};
+        if (tapCandidate && tapCandidate.pointerId === e.pointerId) {
+          const dist = Math.hypot(
+            nextPoint.x - tapCandidate.startX,
+            nextPoint.y - tapCandidate.startY,
+          );
+          if (dist > tapCandidate.maxMove) tapCandidate.maxMove = dist;
+        }
+
         if (pointers.size === 1) {
           const dx = nextPoint.x - prev.x;
           const dy = nextPoint.y - prev.y;
@@ -673,7 +791,48 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const onPointerUp = (e: PointerEvent) => {
         if (activePointersRef.current.has(e.pointerId)) {
           activePointersRef.current.delete(e.pointerId);
-          canvas.releasePointerCapture?.(e.pointerId);
+          try {
+            canvas.releasePointerCapture?.(e.pointerId);
+          } catch {
+            // Ignore NotFoundError if pointer capture was already released
+          }
+        }
+
+        if (
+          tapCandidate &&
+          tapCandidate.pointerId === e.pointerId &&
+          activePointersRef.current.size === 0 &&
+          propsRef.current.mode === 'playing'
+        ) {
+          const elapsed = performance.now() - tapCandidate.startTime;
+          const moved = tapCandidate.maxMove;
+          if (moved < 6 && elapsed < 550) {
+            const rect = canvas.getBoundingClientRect();
+            const normX = (e.clientX - rect.left) / Math.max(1, rect.width);
+            const normY = (e.clientY - rect.top) / Math.max(1, rect.height);
+            const activeParams = {
+              ...propsRef.current.params,
+              power: effectivePowerRef.current,
+            };
+            const hit = raycastFractalSurface(
+              cameraRef.current,
+              normX,
+              normY,
+              rect.width,
+              rect.height,
+              propsRef.current.realmId,
+              activeParams,
+            );
+            propsRef.current.onFocusPull?.({
+              hit: hit.hit,
+              focusDist: hit.distance,
+              screenX: e.clientX,
+              screenY: e.clientY,
+            });
+          }
+        }
+        if (tapCandidate?.pointerId === e.pointerId) {
+          tapCandidate = null;
         }
       };
       const onWheel = (e: WheelEvent) => {
@@ -733,12 +892,18 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       let elapsedSim = 0;
       let lastTelemetryAt = 0;
       let latestSurfaceDistance = 1.0;
+      let stillElapsed = 0;
+      let poseNotifiedForStill = false;
+      let lastFrameDrew = false;
 
-      const maxProgressiveSamples = isSoftwareGl ? 3 : 8;
-
-      const presentAccumToScreen = (exposure: number) => {
+      const presentAccumToScreen = (exposure: number, renderW: number, renderH: number) => {
         const readTarget = accumTargets[accumReadIdx];
         if (!readTarget) return;
+        const uvScaleX = renderW / readTarget.width;
+        const uvScaleY = renderH / readTarget.height;
+        const uvMaxX = Math.max(0, (renderW - 0.5) / readTarget.width);
+        const uvMaxY = Math.max(0, (renderH - 0.5) / readTarget.height);
+
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -748,15 +913,19 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, readTarget.tex);
         gl.uniform1i(presentProgram.locAccumTex, 0);
-        gl.uniform2f(presentProgram.locResolution, canvas.width, canvas.height);
+        gl.uniform2f(presentProgram.locResolution, readTarget.width, readTarget.height);
+        gl.uniform2f(presentProgram.locAccumUvScale, uvScaleX, uvScaleY);
+        gl.uniform2f(presentProgram.locAccumUvMax, uvMaxX, uvMaxY);
         gl.uniform1f(presentProgram.locExposure, exposure);
         gl.uniform1i(presentProgram.locUseHdrFallback, useHdrFallback);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.bindTexture(gl.TEXTURE_2D, null);
       };
 
       const drawFrame = (
         isMoving: boolean,
         overrideSample?: {sampleIndex: number; blendWeight: number},
+        forceFullRes = false,
       ): boolean => {
         if (disposed || contextLost) return false;
         const writeIdx = 1 - accumReadIdx;
@@ -764,30 +933,76 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const prevTarget = accumTargets[accumReadIdx];
         if (!writeTarget || !prevTarget) return false;
 
+        const viewportRatio = isSoftwareGl || forceFullRes ? 1.0 : clamp(scaleState.scale, 0.62, 1.0);
+        const renderW = Math.min(
+          writeTarget.width,
+          Math.max(320, Math.floor(writeTarget.width * viewportRatio)),
+        );
+        const renderH = Math.min(
+          writeTarget.height,
+          Math.max(180, Math.floor(writeTarget.height * viewportRatio)),
+        );
+
         const {
           realmId: activeRealmId,
           params: activeParams,
           environment: activeEnv,
+          cinemaFocus: activeFocus,
+          livingDrift: isDrift,
         } = propsRef.current;
         const realm = getRealmById(activeRealmId);
         const cam = cameraRef.current;
         const materialIndex = resolveMaterialShaderIndex(activeEnv.materialId, activeRealmId);
 
+        // Apply serene Living Drift offsets directly at render time (zero React state churn)
+        let renderPower = activeParams.power;
+        let renderSunAzimuth = activeEnv.sunAzimuth;
+        let renderSunElevation = activeEnv.sunElevation;
+        if (isDrift && propsRef.current.mode === 'playing') {
+          const drifted = computeLivingDrift(
+            driftTimeRef.current,
+            activeEnv.sunAzimuth,
+            activeEnv.sunElevation,
+            activeParams.power,
+            realm.paramLabels.powerMin,
+            realm.paramLabels.powerMax,
+          );
+          renderPower = drifted.power;
+          renderSunAzimuth = drifted.sunAzimuth;
+          renderSunElevation = drifted.sunElevation;
+        }
+        effectivePowerRef.current = renderPower;
+
+        const effectiveFocus: CinemaFocusState = {
+          locked: activeFocus.locked,
+          focusDist: activeFocus.locked ? rackedFocusDistRef.current : activeFocus.focusDist,
+          fStop: activeFocus.fStop,
+        };
+
+        // Accumulate extra Halton disc samples when Cinema Focus shallow bokeh is active
+        const maxProgressiveSamples = activeFocus.locked
+          ? isSoftwareGl
+            ? 8
+            : 16
+          : isSoftwareGl
+            ? 3
+            : 8;
+
         const sig = buildRenderSignature({
           realmId: activeRealmId,
-          width: canvas.width,
-          height: canvas.height,
+          width: renderW,
+          height: renderH,
           camX: cam.pos.x,
           camY: cam.pos.y,
           camZ: cam.pos.z,
           yaw: cam.yaw,
           pitch: cam.pitch,
           roll: cam.roll,
-          power: activeParams.power,
+          power: renderPower,
           scale: activeParams.scale,
           fog: activeParams.fog,
-          sunAzimuth: activeEnv.sunAzimuth,
-          sunElevation: activeEnv.sunElevation,
+          sunAzimuth: renderSunAzimuth,
+          sunElevation: renderSunElevation,
           keyIntensity: activeEnv.keyIntensity,
           ambientOcclusion: activeEnv.ambientOcclusion,
           specular: activeEnv.specular,
@@ -798,6 +1013,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           colorMid: activeEnv.colorMid,
           colorHighlight: activeEnv.colorHighlight,
           colorSky: activeEnv.colorSky,
+          focusLocked: effectiveFocus.locked,
+          focusDist: effectiveFocus.focusDist,
+          fStop: effectiveFocus.fStop,
         });
 
         const sceneChanged = sig !== lastSceneSignature;
@@ -823,7 +1041,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         if (!compiled) return false;
 
         const basis = getCameraBasis(cam.yaw, cam.pitch, cam.roll);
-        const sunDir = sunAnglesToDirection(activeEnv.sunAzimuth, activeEnv.sunElevation);
+        const sunDir = sunAnglesToDirection(renderSunAzimuth, renderSunElevation);
         const cShadow = hexToRgb01(activeEnv.colorShadow);
         const cMid = hexToRgb01(activeEnv.colorMid);
         const cHigh = hexToRgb01(activeEnv.colorHighlight);
@@ -832,19 +1050,26 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         // Pass 1: Conservative Quarter-Resolution Depth Pre-Pass (runs once per camera pose on sample 0)
         const depthProg = getDepthProgram(realm.shaderIndex);
         const canUseDepth = Boolean(depthTarget && depthProg);
+        const renderDepthW = depthTarget
+          ? Math.min(depthTarget.width, Math.max(80, Math.floor(renderW / 4)))
+          : 0;
+        const renderDepthH = depthTarget
+          ? Math.min(depthTarget.height, Math.max(45, Math.floor(renderH / 4)))
+          : 0;
+
         if (canUseDepth && depthTarget && depthProg && progStep.sampleIndex === 0) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, null);
           gl.bindFramebuffer(gl.FRAMEBUFFER, depthTarget.fbo);
-          gl.viewport(0, 0, depthTarget.width, depthTarget.height);
+          gl.viewport(0, 0, renderDepthW, renderDepthH);
           gl.useProgram(depthProg.program);
           gl.bindVertexArray(vao);
-          gl.uniform2f(depthProg.locResolution, depthTarget.width, depthTarget.height);
+          gl.uniform2f(depthProg.locResolution, renderDepthW, renderDepthH);
           gl.uniform3f(depthProg.locCamPos, cam.pos.x, cam.pos.y, cam.pos.z);
           gl.uniform3f(depthProg.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
           gl.uniform3f(depthProg.locCamRight, basis.right.x, basis.right.y, basis.right.z);
           gl.uniform3f(depthProg.locCamUp, basis.up.x, basis.up.y, basis.up.z);
-          gl.uniform1f(depthProg.locPower, activeParams.power);
+          gl.uniform1f(depthProg.locPower, renderPower);
           gl.uniform1f(depthProg.locScale, activeParams.scale);
           gl.uniform1i(depthProg.locMaxSteps, isSoftwareGl ? 36 : 56);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -853,10 +1078,20 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         // Pass 2: Main Specialized Linear PBR + Inter-Surface Reflections + Accumulation
         const [jx, jy] = getSubpixelJitter(progStep.sampleIndex);
         const [ax, ay] = getApertureOffset(progStep.sampleIndex);
-        const dof = computeAutoDof(latestSurfaceDistance, isMoving, progStep.sampleIndex);
+        const dof = computeAutoDof(
+          latestSurfaceDistance,
+          isMoving,
+          progStep.sampleIndex,
+          effectiveFocus,
+        );
+
+        const accumUvScaleX = renderW / writeTarget.width;
+        const accumUvScaleY = renderH / writeTarget.height;
+        const accumUvMaxX = Math.max(0, (renderW - 0.5) / writeTarget.width);
+        const accumUvMaxY = Math.max(0, (renderH - 0.5) / writeTarget.height);
 
         gl.bindFramebuffer(gl.FRAMEBUFFER, writeTarget.fbo);
-        gl.viewport(0, 0, canvas.width, canvas.height);
+        gl.viewport(0, 0, renderW, renderH);
         gl.useProgram(compiled.program);
         gl.bindVertexArray(vao);
 
@@ -865,6 +1100,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.bindTexture(gl.TEXTURE_2D, depthTarget.tex);
           gl.uniform1i(compiled.locDepthTex, 0);
           gl.uniform2f(compiled.locDepthInvRes, 1 / depthTarget.width, 1 / depthTarget.height);
+          gl.uniform2f(
+            compiled.locDepthUvScale,
+            renderDepthW / depthTarget.width,
+            renderDepthH / depthTarget.height,
+          );
           gl.uniform1i(compiled.locUseDepthPrepass, 1);
         } else {
           gl.uniform1i(compiled.locUseDepthPrepass, 0);
@@ -873,14 +1113,16 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, prevTarget.tex);
         gl.uniform1i(compiled.locPrevAccum, 1);
+        gl.uniform2f(compiled.locAccumUvScale, accumUvScaleX, accumUvScaleY);
+        gl.uniform2f(compiled.locAccumUvMax, accumUvMaxX, accumUvMaxY);
 
-        gl.uniform2f(compiled.locResolution, canvas.width, canvas.height);
+        gl.uniform2f(compiled.locResolution, renderW, renderH);
         gl.uniform1f(compiled.locTime, elapsedSim);
         gl.uniform3f(compiled.locCamPos, cam.pos.x, cam.pos.y, cam.pos.z);
         gl.uniform3f(compiled.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
         gl.uniform3f(compiled.locCamRight, basis.right.x, basis.right.y, basis.right.z);
         gl.uniform3f(compiled.locCamUp, basis.up.x, basis.up.y, basis.up.z);
-        gl.uniform1f(compiled.locPower, activeParams.power);
+        gl.uniform1f(compiled.locPower, renderPower);
         gl.uniform1f(compiled.locScale, activeParams.scale);
         gl.uniform1f(compiled.locFog, activeParams.fog);
         gl.uniform1i(compiled.locMaxSteps, isSoftwareGl ? 54 : 96);
@@ -907,33 +1149,35 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         accumReadIdx = writeIdx;
         lastSceneSignature = sig;
         completedSamples = progStep.sampleIndex + 1;
+        activeRenderW = renderW;
+        activeRenderH = renderH;
         canvas.dataset.samples = String(completedSamples);
 
         // Pass 3: Present Converged Linear HDR Buffer with Micro-Bloom + ACES + IGN Dither
-        presentAccumToScreen(activeEnv.exposure);
+        presentAccumToScreen(activeEnv.exposure, renderW, renderH);
         return true;
       };
 
       captureFnRef.current = () => {
         if (disposed || contextLost) return null;
-        let needsBurst = completedSamples < (isSoftwareGl ? 2 : 4);
-        if (!isSoftwareGl) {
-          const maxScale = getMaxHardwareScale();
-          if (scaleState.scale < maxScale) {
-            scaleState.scale = maxScale;
-            applyCanvasSize(maxScale);
-            needsBurst = true;
-          }
-        }
+        const focusLocked = propsRef.current.cinemaFocus.locked;
+        const minSamples = focusLocked ? (isSoftwareGl ? 7 : 14) : isSoftwareGl ? 2 : 4;
+        const isFullRes =
+          activeRenderW === canvas.width && activeRenderH === canvas.height;
+        const needsBurst = !isFullRes || completedSamples < minSamples;
 
         if (needsBurst) {
-          const burstCount = isSoftwareGl ? 2 : 4;
-          for (let s = 0; s < burstCount; s++) {
-            drawFrame(false, {sampleIndex: s, blendWeight: 1 / (s + 1)});
+          scaleState.scale = 1.0;
+          for (let s = 0; s < minSamples; s++) {
+            drawFrame(false, {sampleIndex: s, blendWeight: 1 / (s + 1)}, true);
           }
         } else {
-          // Already supersampled in accumTargets[accumReadIdx] — re-present instantly for pixel copy
-          presentAccumToScreen(propsRef.current.environment.exposure);
+          // Already supersampled at full resolution — re-present instantly for pixel copy
+          presentAccumToScreen(
+            propsRef.current.environment.exposure,
+            activeRenderW,
+            activeRenderH,
+          );
         }
         gl.finish();
 
@@ -970,6 +1214,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const now = performance.now();
         const frameMs = now - lastTime;
         const instantDt = clamp(frameMs / 1000, 0.001, 0.05);
+        const realDt = clamp(frameMs / 1000, 0.001, 0.25);
         lastTime = now;
         smoothedDt = isSoftwareGl ? instantDt : smoothedDt + (instantDt - smoothedDt) * 0.28;
         const dt = smoothedDt;
@@ -1073,26 +1318,57 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             const hasManualMove =
               hasKeyMove || hasPointerMove || hasTouchFlight || padSample.hasFlightInput;
 
-            if (hasManualMove) {
-              resetGlideRef.current = {active: false, remaining: 0};
+            const {cinemaFocus: curFocus, livingDrift: isDrift} = propsRef.current;
+
+            if (isDrift) {
+              driftTimeRef.current += dt;
             }
 
-            if (resetGlideRef.current.active) {
+            // Smooth follow-focus lens rack when shifting between two locked focal planes;
+            // snap immediately on fresh lock so creamy cinema bokeh blooms on the very next frame
+            if (curFocus.locked) {
+              if (!wasFocusLockedRef.current) {
+                rackedFocusDistRef.current = curFocus.focusDist;
+              } else {
+                const focusDiff = Math.abs(rackedFocusDistRef.current - curFocus.focusDist);
+                if (focusDiff > 0.018) {
+                  rackedFocusDistRef.current = damp(
+                    rackedFocusDistRef.current,
+                    curFocus.focusDist,
+                    14.0,
+                    realDt,
+                  );
+                } else {
+                  rackedFocusDistRef.current = curFocus.focusDist;
+                }
+              }
+            } else {
+              rackedFocusDistRef.current = curFocus.focusDist;
+            }
+            wasFocusLockedRef.current = curFocus.locked;
+
+            if (hasManualMove) {
+              glideTargetRef.current = {active: false, remaining: 0, target: null};
+            }
+
+            if (glideTargetRef.current.active && glideTargetRef.current.target) {
               isCameraMoving = true;
-              resetGlideRef.current.remaining -= dt;
+              glideTargetRef.current.remaining -= realDt;
+              const target = glideTargetRef.current.target;
               cameraRef.current = blendCameraTowards(
                 cameraRef.current,
                 {
-                  pos: realm.spawnPos,
-                  yaw: realm.spawnYaw,
-                  pitch: realm.spawnPitch,
+                  pos: target.pos,
+                  yaw: target.yaw,
+                  pitch: target.pitch,
                   roll: 0,
                 },
                 5.4,
-                dt,
+                realDt,
               );
-              if (resetGlideRef.current.remaining <= 0) {
-                resetGlideRef.current.active = false;
+              if (glideTargetRef.current.remaining <= 0) {
+                cameraRef.current = createCameraState(target.pos, target.yaw, target.pitch);
+                glideTargetRef.current.active = false;
               }
             } else if (isOrbit && !hasManualMove) {
               isCameraMoving = true;
@@ -1130,6 +1406,12 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
               const stepPointerPitch = pointerPendingRef.current.pitch * pointerAlpha;
               pointerPendingRef.current.yaw -= stepPointerYaw;
               pointerPendingRef.current.pitch -= stepPointerPitch;
+              if (Math.abs(pointerPendingRef.current.yaw) < 1e-5) {
+                pointerPendingRef.current.yaw = 0;
+              }
+              if (Math.abs(pointerPendingRef.current.pitch) < 1e-5) {
+                pointerPendingRef.current.pitch = 0;
+              }
 
               const wheelAlpha = 1 - Math.exp(-10 * dt);
               const stepDolly = wheelPendingRef.current * wheelAlpha;
@@ -1197,26 +1479,44 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             }
           }
 
-          // Adaptive dynamic resolution on hardware GPUs (skipped when paused or on SwiftShader)
+          // Zero-allocation viewport dynamic scaling on hardware GPUs (never reallocates FBOs or oscillates)
           if (!isSoftwareGl && curMode !== 'paused') {
             const dyn = stepDynamicScale(
               scaleState,
               frameMs,
               isCameraMoving,
-              dt,
+              realDt,
               now,
               {
                 ...DEFAULT_SCALE_CONFIG,
-                maxScale: getMaxHardwareScale(),
+                minScale: 0.62,
+                maxScale: 1.0,
               },
+              lastFrameDrew,
             );
             scaleState = dyn.state;
-            if (dyn.resized) {
-              applyCanvasSize(scaleState.scale);
-            }
           }
 
           didDraw = drawFrame(isCameraMoving);
+          lastFrameDrew = didDraw;
+
+          if (curMode === 'playing') {
+            if (isCameraMoving) {
+              stillElapsed = 0;
+              poseNotifiedForStill = false;
+            } else {
+              stillElapsed += realDt;
+              if (stillElapsed > 0.48 && !poseNotifiedForStill) {
+                poseNotifiedForStill = true;
+                const c = cameraRef.current;
+                propsRef.current.onPoseSettled?.({
+                  pos: {x: c.pos.x, y: c.pos.y, z: c.pos.z},
+                  yaw: c.yaw,
+                  pitch: c.pitch,
+                });
+              }
+            }
+          }
 
           if (telemetryCb && now - lastTelemetryAt > 140 && (isCameraMoving || didDraw)) {
             lastTelemetryAt = now;

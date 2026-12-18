@@ -11,10 +11,10 @@ test('stepDynamicScale reduces render scale during slow moving frames and respec
   let state = createDynamicScaleState(1.2);
   let now = 200;
 
-  // Feed slow 32ms frames while flying
-  for (let i = 0; i < 12; i++) {
-    now += 32;
-    const res = stepDynamicScale(state, 32, true, 0.032, now, DEFAULT_SCALE_CONFIG);
+  // Feed slow 34ms frames while flying
+  for (let i = 0; i < 20; i++) {
+    now += 34;
+    const res = stepDynamicScale(state, 34, true, 0.034, now, DEFAULT_SCALE_CONFIG, true);
     state = res.state;
   }
 
@@ -29,11 +29,36 @@ test('stepDynamicScale sharpens back up to maxScale once camera settles still', 
 
   for (let i = 0; i < 20; i++) {
     now += 200;
-    const res = stepDynamicScale(state, 14, false, 0.2, now, DEFAULT_SCALE_CONFIG);
+    const res = stepDynamicScale(state, 14, false, 0.2, now, DEFAULT_SCALE_CONFIG, true);
     state = res.state;
   }
 
   assert.equal(state.scale, DEFAULT_SCALE_CONFIG.maxScale);
+});
+
+test('stepDynamicScale never oscillates when stationary even when full-res frames exceed targetFrameMs', () => {
+  const cfg = {...DEFAULT_SCALE_CONFIG, minScale: 0.65, maxScale: 1.0};
+  let state = createDynamicScaleState(1.0);
+  let now = 0;
+  let stillResizes = 0;
+
+  // 40 frames moving, then 180 frames stationary on a GPU where scale >= 0.85 takes 33.3ms (VSync)
+  for (let i = 0; i < 220; i++) {
+    const isMoving = i < 40;
+    const frameMs = state.scale >= 0.85 ? 33.3 : 16.7;
+    now += frameMs;
+    const res = stepDynamicScale(state, frameMs, isMoving, frameMs / 1000, now, cfg, true);
+    state = res.state;
+    if (!isMoving && res.resized) {
+      stillResizes++;
+    }
+  }
+
+  assert.ok(
+    stillResizes <= 1,
+    `Expected at most 1 snap back to full resolution when still, got ${stillResizes}`,
+  );
+  assert.equal(state.scale, cfg.maxScale);
 });
 
 test('buildRenderSignature stays identical when stationary and changes on any visual delta', () => {

@@ -16,7 +16,7 @@ export const DEFAULT_SCALE_CONFIG: DynamicScaleConfig = {
   minScale: 0.65,
   maxScale: 1.35,
   targetFrameMs: 16.7,
-  resizeCooldownMs: 160,
+  resizeCooldownMs: 360,
 };
 
 export function createDynamicScaleState(initialScale: number): DynamicScaleState {
@@ -30,13 +30,15 @@ export function createDynamicScaleState(initialScale: number): DynamicScaleState
 
 function quantizeScale(value: number, minScale: number, maxScale: number): number {
   const clamped = Math.max(minScale, Math.min(maxScale, value));
-  return Math.round(clamped * 20) / 20; // 0.05 increments prevent framebuffer churn
+  return Math.round(clamped * 20) / 20; // 0.05 increments
 }
 
 /**
- * Updates internal render scale smoothly based on frame time and camera motion:
- * - Drops resolution gently when frames run slow during fast flight to maintain fluid FPS
- * - Sharpens back to maxScale when frame budget has headroom or camera settles still
+ * Updates internal render scale cleanly without VSync oscillation:
+ * - While actively moving: lowers viewport scale gently only under sustained load (>1.45x target)
+ *   with wide hysteresis and cooldown so single VSync hiccups never cause jitter
+ * - When stationary: NEVER downscales (still-frame progressive refinement always runs at crisp
+ *   full resolution), and snaps back to maxScale in one clean transition once settled
  */
 export function stepDynamicScale(
   state: DynamicScaleState,
@@ -45,23 +47,55 @@ export function stepDynamicScale(
   dtSeconds: number,
   nowMs: number,
   config: DynamicScaleConfig = DEFAULT_SCALE_CONFIG,
+  didDraw = true,
 ): {state: DynamicScaleState; resized: boolean} {
   const clampedFrameMs = Math.max(2, Math.min(frameMs, 120));
-  const emaFrameMs = state.emaFrameMs * 0.84 + clampedFrameMs * 0.16;
+  const emaFrameMs = didDraw
+    ? state.emaFrameMs * 0.82 + clampedFrameMs * 0.18
+    : state.emaFrameMs;
   const idleSeconds = isMoving ? 0 : state.idleSeconds + Math.max(0, dtSeconds);
 
-  let desiredScale = state.scale;
+  // Stationary path: never downscale; snap back to full crisp resolution once settled
+  if (!isMoving) {
+    if (idleSeconds >= 0.2 && state.scale < config.maxScale - 0.001) {
+      return {
+        state: {
+          scale: config.maxScale,
+          emaFrameMs: config.targetFrameMs,
+          idleSeconds,
+          lastResizeAtMs: nowMs,
+        },
+        resized: true,
+      };
+    }
+    return {
+      state: {
+        scale: state.scale,
+        emaFrameMs,
+        idleSeconds,
+        lastResizeAtMs: state.lastResizeAtMs,
+      },
+      resized: false,
+    };
+  }
 
-  if (emaFrameMs > config.targetFrameMs * 1.22) {
-    // Frame time above ~20.4ms -> trim scale slightly for smooth FPS
-    desiredScale = state.scale - (isMoving ? 0.1 : 0.05);
-  } else if (isMoving && emaFrameMs > config.targetFrameMs * 1.04) {
-    desiredScale = state.scale - 0.05;
-  } else if (!isMoving && idleSeconds > 0.16 && state.scale < config.maxScale) {
-    // Camera settled -> sharpen cleanly to full crisp resolution
-    desiredScale = Math.min(config.maxScale, state.scale + 0.1);
-  } else if (emaFrameMs < config.targetFrameMs * 0.78 && state.scale < config.maxScale) {
-    // Plenty of GPU headroom -> step back up
+  // Active motion path: only evaluate adjustments after actual drawn frames
+  if (!didDraw) {
+    return {
+      state: {
+        scale: state.scale,
+        emaFrameMs,
+        idleSeconds,
+        lastResizeAtMs: state.lastResizeAtMs,
+      },
+      resized: false,
+    };
+  }
+
+  let desiredScale = state.scale;
+  if (emaFrameMs > config.targetFrameMs * 1.45) {
+    desiredScale = state.scale - 0.1;
+  } else if (emaFrameMs < config.targetFrameMs * 0.72 && state.scale < config.maxScale) {
     desiredScale = state.scale + 0.05;
   }
 
@@ -117,6 +151,9 @@ export interface RenderSignatureInput {
   colorMid: string;
   colorHighlight: string;
   colorSky: string;
+  focusLocked?: boolean;
+  focusDist?: number;
+  fStop?: number;
 }
 
 /**
@@ -128,12 +165,12 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.realmId,
     input.width,
     input.height,
-    input.camX.toFixed(4),
-    input.camY.toFixed(4),
-    input.camZ.toFixed(4),
-    input.yaw.toFixed(4),
-    input.pitch.toFixed(4),
-    input.roll.toFixed(4),
+    input.camX.toFixed(5),
+    input.camY.toFixed(5),
+    input.camZ.toFixed(5),
+    input.yaw.toFixed(5),
+    input.pitch.toFixed(5),
+    input.roll.toFixed(5),
     input.power.toFixed(3),
     input.scale.toFixed(3),
     input.fog.toFixed(3),
@@ -149,5 +186,8 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.colorMid,
     input.colorHighlight,
     input.colorSky,
+    input.focusLocked ? '1' : '0',
+    (input.focusDist ?? 0).toFixed(3),
+    (input.fStop ?? 0).toFixed(2),
   ].join('|');
 }
