@@ -91,11 +91,12 @@ export default function App() {
     document.body.dataset.state = mode;
   }, [mode]);
 
-  // Keep procedural audio synchronized with mode and mute state
+  // Keep procedural audio synchronized with mode, realm, and mute state
   useEffect(() => {
+    fractalAudio.setRealm(realmId);
     fractalAudio.setMuted(muted);
     fractalAudio.setActive(mode === 'playing');
-  }, [muted, mode]);
+  }, [realmId, muted, mode]);
 
   const handleTouchDetected = useCallback(() => {
     setTouchMode(true);
