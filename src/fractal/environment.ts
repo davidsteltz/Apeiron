@@ -7,6 +7,19 @@ export type PalettePresetId =
   | 'volcanic-copper'
   | 'alpine-slate';
 
+export type SurfaceMaterialId =
+  | 'native'
+  | 'coral'
+  | 'masonry'
+  | 'crystal'
+  | 'basalt';
+
+export interface SurfaceMaterialPreset {
+  id: SurfaceMaterialId;
+  name: string;
+  description: string;
+}
+
 export interface ColorPalettePreset {
   id: PalettePresetId;
   name: string;
@@ -18,6 +31,8 @@ export interface ColorPalettePreset {
 
 export interface EnvironmentSettings {
   paletteId: PalettePresetId | 'custom';
+  materialId: SurfaceMaterialId;
+  textureStrength: number;  // 0.0..1.0
   sunAzimuth: number;       // degrees: -180..180
   sunElevation: number;     // degrees: 5..85
   keyIntensity: number;     // 0.3..2.4
@@ -28,6 +43,69 @@ export interface EnvironmentSettings {
   colorMid: string;
   colorHighlight: string;
   colorSky: string;
+}
+
+export const SURFACE_MATERIALS: readonly SurfaceMaterialPreset[] = [
+  {
+    id: 'native',
+    name: 'Realm Native',
+    description: 'Signature procedural material crafted for each realm',
+  },
+  {
+    id: 'coral',
+    name: 'Coral Bronze',
+    description: 'Calcified organic pores with warm patinated crests',
+  },
+  {
+    id: 'masonry',
+    name: 'Carved Stone',
+    description: 'Chiseled ashlar sandstone blocks with inlaid brass seams',
+  },
+  {
+    id: 'crystal',
+    name: 'Quartz Strata',
+    description: 'Banded mineral veins and sparkling crystalline micro-facets',
+  },
+  {
+    id: 'basalt',
+    name: 'Basalt Ore',
+    description: 'Fractured volcanic rock strata threaded with gilded veins',
+  },
+];
+
+const REALM_NATIVE_MATERIAL_INDEX: Record<RealmId, number> = {
+  mandelbulb: 0,
+  menger: 1,
+  apollonian: 2,
+  kleinian: 3,
+};
+
+const REALM_NATIVE_MATERIAL_LABEL: Record<RealmId, string> = {
+  mandelbulb: 'Coral Bronze',
+  menger: 'Carved Stone',
+  apollonian: 'Quartz Strata',
+  kleinian: 'Basalt Ore',
+};
+
+const MATERIAL_SHADER_INDEX: Record<Exclude<SurfaceMaterialId, 'native'>, number> = {
+  coral: 0,
+  masonry: 1,
+  crystal: 2,
+  basalt: 3,
+};
+
+export function resolveMaterialShaderIndex(
+  materialId: SurfaceMaterialId,
+  realmId: RealmId,
+): number {
+  if (materialId === 'native') {
+    return REALM_NATIVE_MATERIAL_INDEX[realmId];
+  }
+  return MATERIAL_SHADER_INDEX[materialId];
+}
+
+export function getRealmNativeMaterialLabel(realmId: RealmId): string {
+  return REALM_NATIVE_MATERIAL_LABEL[realmId];
 }
 
 export const COLOR_PALETTES: readonly ColorPalettePreset[] = [
@@ -80,6 +158,13 @@ const REALM_DEFAULT_PALETTE: Record<RealmId, PalettePresetId> = {
   kleinian: 'volcanic-copper',
 };
 
+const REALM_DEFAULT_TEXTURE: Record<RealmId, number> = {
+  mandelbulb: 0.72,
+  menger: 0.76,
+  apollonian: 0.72,
+  kleinian: 0.78,
+};
+
 function clampNum(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
@@ -128,6 +213,8 @@ export function getDefaultEnvironmentForRealm(realmId: RealmId): EnvironmentSett
   const preset = getPaletteById(REALM_DEFAULT_PALETTE[realmId]);
   return {
     paletteId: preset.id,
+    materialId: 'native',
+    textureStrength: REALM_DEFAULT_TEXTURE[realmId],
     sunAzimuth: 48,
     sunElevation: 38,
     keyIntensity: 1.45,
@@ -182,6 +269,12 @@ export function applyEnvOverrides(
     next = applyPalettePreset(next, envPalette);
   }
 
+  const envMaterial = env.VITE_FRACTAL_MATERIAL?.trim() as SurfaceMaterialId | undefined;
+  if (envMaterial && SURFACE_MATERIALS.some((m) => m.id === envMaterial)) {
+    next.materialId = envMaterial;
+  }
+
+  next.textureStrength = parseEnvNumber(env.VITE_FRACTAL_TEXTURE, 0.0, 1.0, next.textureStrength);
   next.sunAzimuth = parseEnvNumber(env.VITE_FRACTAL_SUN_AZIMUTH, -180, 180, next.sunAzimuth);
   next.sunElevation = parseEnvNumber(env.VITE_FRACTAL_SUN_ELEVATION, 5, 85, next.sunElevation);
   next.keyIntensity = parseEnvNumber(env.VITE_FRACTAL_KEY_INTENSITY, 0.3, 2.4, next.keyIntensity);

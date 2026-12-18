@@ -1,7 +1,9 @@
 import {ChevronDown, ChevronUp, Gamepad2, RotateCcw, Sun} from 'lucide-react';
 import {
   COLOR_PALETTES,
+  SURFACE_MATERIALS,
   applyPalettePreset,
+  getRealmNativeMaterialLabel,
   type EnvironmentSettings,
   type PalettePresetId,
 } from '../fractal/environment';
@@ -315,10 +317,10 @@ export function ControlDock({
               </div>
             )}
 
-            {/* Tab 3: Lighting, Shading & Color Environment Variables */}
+            {/* Tab 3: Lighting, Surface Texture & Color Environment Variables */}
             {activeTab === 'environment' && (
-              <div className="mt-3.5 space-y-3.5">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-3">
+              <div className="mt-3 space-y-3 max-h-[54vh] overflow-y-auto pr-0.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
                   <label className="flex flex-col gap-1.5">
                     <span className="flex items-center justify-between text-xs text-[#c7d0df]">
                       <span>Sun Azimuth</span>
@@ -452,6 +454,63 @@ export function ControlDock({
                         onChangeEnvironment({
                           ...environment,
                           exposure: Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+
+                {/* Procedural Surface Material & Relief Depth */}
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2.5 border-t border-white/8">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {SURFACE_MATERIALS.map((mat) => {
+                      const active = environment.materialId === mat.id;
+                      const label =
+                        mat.id === 'native'
+                          ? `Native (${getRealmNativeMaterialLabel(realm.id)})`
+                          : mat.name;
+                      return (
+                        <button
+                          key={mat.id}
+                          type="button"
+                          title={mat.description}
+                          onClick={() =>
+                            onChangeEnvironment({
+                              ...environment,
+                              materialId: mat.id,
+                            })
+                          }
+                          aria-pressed={active}
+                          className={`px-2.5 py-1.5 rounded-md text-xs border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                            active
+                              ? 'bg-[#1c2536] border-[#e2a854]/60 text-white font-medium'
+                              : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                          }`}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label className="flex flex-col gap-1 sm:w-48 shrink-0">
+                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                      <span>Surface Relief</span>
+                      <span className="font-mono-tabular text-[#e2a854]">
+                        {Math.round(environment.textureStrength * 100)}%
+                      </span>
+                    </span>
+                    <input
+                      type="range"
+                      className="fractal-slider w-full"
+                      min={0}
+                      max={1}
+                      step={0.02}
+                      value={environment.textureStrength}
+                      onChange={(e) =>
+                        onChangeEnvironment({
+                          ...environment,
+                          textureStrength: Number(e.target.value),
                         })
                       }
                     />

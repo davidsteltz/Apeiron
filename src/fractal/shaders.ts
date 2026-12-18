@@ -34,6 +34,8 @@ uniform float uKeyIntensity;
 uniform float uAoStrength;
 uniform float uSpecular;
 uniform float uExposure;
+uniform int uMaterialMode;
+uniform float uTextureStrength;
 uniform vec3 uColorShadow;
 uniform vec3 uColorMid;
 uniform vec3 uColorHighlight;
@@ -297,6 +299,237 @@ vec3 getMaterialAlbedo(float trap) {
   return mix(col, uColorHighlight, smoothstep(0.56, 0.94, trap));
 }
 
+// --- Procedural 3D Surface Materials (evaluated once per hit pixel, zero cost in raymarch loop) ---
+float hash31(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}
+
+float valueNoise3D(vec3 p) {
+  vec3 i = floor(p);
+  vec3 f = fract(p);
+  vec3 u = f * f * (3.0 - 2.0 * f);
+
+  float n000 = hash31(i + vec3(0.0, 0.0, 0.0));
+  float n100 = hash31(i + vec3(1.0, 0.0, 0.0));
+  float n010 = hash31(i + vec3(0.0, 1.0, 0.0));
+  float n110 = hash31(i + vec3(1.0, 1.0, 0.0));
+  float n001 = hash31(i + vec3(0.0, 0.0, 1.0));
+  float n101 = hash31(i + vec3(1.0, 0.0, 1.0));
+  float n011 = hash31(i + vec3(0.0, 1.0, 1.0));
+  float n111 = hash31(i + vec3(1.0, 1.0, 1.0));
+
+  float nx00 = mix(n000, n100, u.x);
+  float nx10 = mix(n010, n110, u.x);
+  float nx01 = mix(n001, n101, u.x);
+  float nx11 = mix(n011, n111, u.x);
+
+  return mix(mix(nx00, nx10, u.y), mix(nx01, nx11, u.y), u.z);
+}
+
+float fbm3D(vec3 p) {
+  float v = 0.0;
+  float a = 0.52;
+  for (int i = 0; i < 3; i++) {
+    v += a * valueNoise3D(p);
+    p = p * 2.07 + vec3(17.3, 31.7, 11.1);
+    a *= 0.48;
+  }
+  return v;
+}
+
+float gyroid3D(vec3 p) {
+  return dot(sin(p), cos(p.yzx));
+}
+
+// Evaluates scalar surface heightfield for tangent-plane normal bump relief
+float sampleSurfaceHeight(vec3 p, vec3 n) {
+  if (uMaterialMode == 0) {
+    // Coral Bronze: organic calcareous pores + rippling travertine micro-ridges
+    float g1 = gyroid3D(p * 13.0);
+    float g2 = gyroid3D(p * 31.0 + vec3(g1 * 1.15));
+    float g3 = gyroid3D(p * 64.0 - vec3(g2 * 0.7));
+    return 0.48 * g1 + 0.36 * smoothstep(-0.75, 0.75, g2) + 0.16 * g3;
+  } else if (uMaterialMode == 1) {
+    // Carved Stone: tri-planar running-bond ashlar blocks + chiseled mortar seams + sedimentary grain
+    vec3 bp = p * 6.8;
+    float course = floor(bp.y);
+    float stagger = mod(course, 2.0) * 0.5;
+    bp.xz += stagger;
+    vec3 f = abs(fract(bp) - 0.5);
+    vec3 faceMask = 1.0 - smoothstep(0.68, 0.92, abs(n));
+    float seamX = smoothstep(0.43, 0.485, f.x) * faceMask.x;
+    float seamY = smoothstep(0.42, 0.485, f.y) * faceMask.y;
+    float seamZ = smoothstep(0.43, 0.485, f.z) * faceMask.z;
+    float mortar = clamp(max(seamY, max(seamX, seamZ)), 0.0, 1.0);
+    float sed = fbm3D(vec3(p.x * 8.5, p.y * 26.0, p.z * 8.5));
+    float pit = gyroid3D(p * 48.0) * 0.12;
+    return (sed * 0.55 + pit) * (1.0 - mortar * 0.75) - mortar * 0.95;
+  } else if (uMaterialMode == 2) {
+    // Quartz Strata: domain-warped geological bands + sharp crystalline cleavage facets
+    float warp = fbm3D(p * 4.2) * 1.25;
+    float strata = sin(p.y * 12.0 + (p.x + p.z) * 4.5 + warp * 5.0);
+    float facetA = abs(gyroid3D(p * 19.0 + vec3(warp)));
+    float facetB = abs(gyroid3D(p * 42.0 - vec3(warp * 0.5)));
+    return 0.42 * strata + 0.40 * (1.0 - facetA) + 0.18 * (1.0 - facetB);
+  } else {
+    // Basalt Ore: stratified canyon ledges + fractured volcanic rock + recessed metallic veins
+    float stratN = fbm3D(vec3(p.x * 3.4, p.y * 12.5, p.z * 3.4));
+    float ledges = sin(p.y * 13.0 + stratN * 4.8);
+    float cracks = abs(gyroid3D(p * 7.2 + vec3(stratN * 1.6)));
+    float rockGrain = fbm3D(p * 24.0) * 0.65 + gyroid3D(p * 50.0) * 0.18;
+    float veinGroove = smoothstep(0.14, 0.015, cracks);
+    return 0.36 * ledges + 0.46 * rockGrain - 0.38 * veinGroove;
+  }
+}
+
+struct SurfaceMaterialSample {
+  vec3 albedo;
+  vec3 normal;
+  float specScale;
+  float shininess;
+  float fresnelBoost;
+};
+
+SurfaceMaterialSample evaluateSurfaceMaterial(
+  vec3 p,
+  vec3 n,
+  vec3 baseAlbedo,
+  float t,
+  float pixelCone
+) {
+  SurfaceMaterialSample mat;
+  mat.albedo = baseAlbedo;
+  mat.normal = n;
+  mat.specScale = 1.0;
+  mat.shininess = 36.0;
+  mat.fresnelBoost = 1.0;
+
+  float rawStrength = clamp(uTextureStrength, 0.0, 1.0);
+  if (rawStrength < 0.005) {
+    return mat;
+  }
+
+  // Normalize world-space texture scale per realm (Kleinian Canyon is ~2x wider scale)
+  #if REALM_ID == 3
+  float realmTexScale = 0.52;
+  #else
+  float realmTexScale = 1.0;
+  #endif
+  vec3 tp = p * realmTexScale;
+
+  // Distance attenuation keeps far surfaces silky and shimmer-free
+  float distFade = clamp(1.0 / (1.0 + t * t * 0.042), 0.14, 1.0);
+  float texAmt = rawStrength * distFade;
+
+  // Adaptive finite-difference step matched to screen footprint for natural anti-aliasing
+  float bumpEps = max(0.0032, t * pixelCone * 1.65) * realmTexScale;
+  vec2 e = vec2(bumpEps, -bumpEps);
+  vec3 grad = (
+    e.xyy * sampleSurfaceHeight(tp + e.xyy, n) +
+    e.yyx * sampleSurfaceHeight(tp + e.yyx, n) +
+    e.yxy * sampleSurfaceHeight(tp + e.yxy, n) +
+    e.xxx * sampleSurfaceHeight(tp + e.xxx, n)
+  ) / max(4.0 * bumpEps * bumpEps, 1e-6);
+  // Clamp extreme gradient spikes on sharp creases before projecting onto tangent plane
+  float gradLen = length(grad);
+  if (gradLen > 38.0) {
+    grad *= 38.0 / gradLen;
+  }
+  vec3 tangentGrad = grad - n * dot(grad, n);
+
+  if (uMaterialMode == 0) {
+    // --- Coral Bronze ---
+    float g1 = gyroid3D(tp * 13.0);
+    float g2 = gyroid3D(tp * 31.0 + vec3(g1 * 1.15));
+    float pore = smoothstep(0.15, -0.85, g2);
+    float crest = smoothstep(-0.15, 0.92, g1 * 0.65 + g2 * 0.35);
+
+    vec3 patinaCol = mix(uColorShadow * 0.72, vec3(0.07, 0.17, 0.16), 0.36);
+    vec3 gildedCrest = mix(baseAlbedo * 1.16, uColorHighlight * 1.12, 0.28);
+    vec3 texturedCol = mix(baseAlbedo, patinaCol, pore * 0.44);
+    texturedCol = mix(texturedCol, gildedCrest, crest * 0.36);
+
+    mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
+    mat.normal = normalize(n - tangentGrad * (0.011 * texAmt));
+    mat.specScale = mix(1.0, mix(0.45, 1.55, crest) * (1.0 - pore * 0.4), texAmt);
+    mat.shininess = mix(36.0, mix(22.0, 54.0, crest), texAmt);
+    mat.fresnelBoost = mix(1.0, 1.15, crest * texAmt);
+  } else if (uMaterialMode == 1) {
+    // --- Carved Sandstone & Inlaid Brass ---
+    vec3 bp = tp * 6.8;
+    float course = floor(bp.y);
+    bp.xz += mod(course, 2.0) * 0.5;
+    vec3 cellId = floor(bp);
+    vec3 f = abs(fract(bp) - 0.5);
+    vec3 faceMask = 1.0 - smoothstep(0.68, 0.92, abs(n));
+
+    float seamX = smoothstep(0.43, 0.485, f.x) * faceMask.x;
+    float seamY = smoothstep(0.42, 0.485, f.y) * faceMask.y;
+    float seamZ = smoothstep(0.43, 0.485, f.z) * faceMask.z;
+    float mortar = clamp(max(seamY, max(seamX, seamZ)), 0.0, 1.0);
+
+    // Subtle per-block tonal shift + horizontal sedimentary sandstone grain
+    float blockTone = mix(0.88, 1.12, hash31(cellId));
+    float sed = fbm3D(vec3(tp.x * 8.5, tp.y * 26.0, tp.z * 8.5));
+    float brassBand =
+      smoothstep(0.385, 0.415, f.y) *
+      (1.0 - smoothstep(0.43, 0.46, f.y)) *
+      faceMask.y *
+      step(0.5, mod(course, 2.0));
+
+    vec3 stoneCol = baseAlbedo * blockTone * mix(0.86, 1.10, sed);
+    stoneCol = mix(stoneCol, uColorShadow * 0.55, mortar * 0.65);
+    vec3 brassCol = mix(vec3(0.88, 0.69, 0.34), uColorHighlight * 1.15, 0.42);
+    vec3 texturedCol = mix(stoneCol, brassCol, brassBand * 0.78);
+
+    mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
+    mat.normal = normalize(n - tangentGrad * (0.013 * texAmt));
+    mat.specScale = mix(1.0, mix(0.42, 2.25, brassBand) * (1.0 - mortar * 0.75), texAmt);
+    mat.shininess = mix(36.0, mix(18.0, 68.0, brassBand), texAmt);
+    mat.fresnelBoost = mix(1.0, mix(0.85, 1.35, brassBand), texAmt);
+  } else if (uMaterialMode == 2) {
+    // --- Faceted Quartz & Mineral Strata ---
+    float warp = fbm3D(tp * 4.2) * 1.25;
+    float strataWave = sin(tp.y * 12.0 + (tp.x + tp.z) * 4.5 + warp * 5.0);
+    float band = smoothstep(-0.35, 0.55, sin(strataWave * 2.4));
+    float facet = abs(gyroid3D(tp * 19.0 + vec3(warp)));
+    float crystalSpark = smoothstep(0.34, 0.04, facet);
+
+    vec3 darkVein = mix(baseAlbedo * 0.72, uColorShadow * 0.95, 0.32);
+    vec3 quartzLayer = mix(baseAlbedo * 1.14, uColorHighlight * 1.18 + vec3(0.05), 0.38);
+    vec3 texturedCol = mix(darkVein, quartzLayer, band);
+    texturedCol += uColorHighlight * crystalSpark * 0.16;
+
+    mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
+    mat.normal = normalize(n - tangentGrad * (0.012 * texAmt));
+    mat.specScale = mix(1.0, mix(1.15, 2.15, crystalSpark), texAmt);
+    mat.shininess = mix(36.0, mix(56.0, 96.0, crystalSpark), texAmt);
+    mat.fresnelBoost = mix(1.0, 1.48, texAmt);
+  } else {
+    // --- Columnar Basalt & Gilded Ore Veins ---
+    float stratN = fbm3D(vec3(tp.x * 3.4, tp.y * 12.5, tp.z * 3.4));
+    float ledges = 0.5 + 0.5 * sin(tp.y * 13.0 + stratN * 4.8);
+    float cracks = abs(gyroid3D(tp * 7.2 + vec3(stratN * 1.6)));
+    float rockGrain = fbm3D(tp * 24.0);
+    float veinMask = smoothstep(0.115, 0.018, cracks) * smoothstep(0.28, 0.70, fbm3D(tp * 4.8 + vec3(7.3)));
+
+    vec3 basaltCol = baseAlbedo * mix(0.76, 1.14, ledges * 0.55 + rockGrain * 0.45);
+    basaltCol = mix(basaltCol, uColorShadow * 0.62, smoothstep(0.22, 0.04, cracks) * 0.45);
+    vec3 oreCol = mix(uColorHighlight * 1.2, vec3(0.98, 0.73, 0.36), 0.52);
+    vec3 texturedCol = mix(basaltCol, oreCol, veinMask * 0.88);
+
+    mat.albedo = mix(baseAlbedo, texturedCol, texAmt);
+    mat.normal = normalize(n - tangentGrad * (0.014 * texAmt));
+    mat.specScale = mix(1.0, mix(0.36, 2.45, veinMask), texAmt);
+    mat.shininess = mix(36.0, mix(18.0, 74.0, veinMask), texAmt);
+    mat.fresnelBoost = mix(1.0, mix(0.88, 1.4, veinMask), texAmt);
+  }
+
+  return mat;
+}
+
 vec3 acesToneMap(vec3 x) {
   const float a = 2.51;
   const float b = 0.03;
@@ -357,14 +590,19 @@ void main() {
   if (hit) {
     vec3 p = ro + rd * t;
     float eps = max(0.001, t * pixelCone * 1.45);
-    vec3 n = calcNormal(p, eps);
-    float diff = max(dot(n, sunDir), 0.0);
-    float ao = calcAO(p, n);
-    // Skip expensive 18-step soft shadow march when facing away from the sun
-    float shadow = diff > 0.001 ? calcSoftShadow(p + n * 0.015, sunDir) : 0.2;
+    vec3 geomN = calcNormal(p, eps);
     float trap = evalOrbitTrap(p);
+    vec3 baseAlbedo = getMaterialAlbedo(trap);
 
-    vec3 albedo = getMaterialAlbedo(trap);
+    // Evaluate per-realm 3D procedural surface texture & tangent-plane normal relief
+    SurfaceMaterialSample surf = evaluateSurfaceMaterial(p, geomN, baseAlbedo, t, pixelCone);
+    vec3 n = surf.normal;
+    vec3 albedo = surf.albedo;
+
+    float diff = max(dot(n, sunDir), 0.0);
+    float ao = calcAO(p, geomN);
+    // Skip expensive 18-step soft shadow march when macro geometry faces away from the sun
+    float shadow = dot(geomN, sunDir) > 0.001 ? calcSoftShadow(p + geomN * 0.015, sunDir) : 0.2;
 
     // Directional sunlight + cool sky hemisphere fill + warm ground bounce
     float hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
@@ -373,9 +611,9 @@ void main() {
     vec3 h = normalize(sunDir - rd);
     float spec =
       diff > 0.001
-        ? pow(max(dot(n, h), 0.0), 36.0) * clamp(uSpecular, 0.0, 1.4)
+        ? pow(max(dot(n, h), 0.0), surf.shininess) * clamp(uSpecular, 0.0, 1.4) * surf.specScale
         : 0.0;
-    float fresnel = pow(1.0 - max(dot(n, -rd), 0.0), 4.0);
+    float fresnel = pow(1.0 - max(dot(n, -rd), 0.0), 4.0) * surf.fresnelBoost;
 
     vec3 keyColor = mix(vec3(1.04, 0.88, 0.70), uColorHighlight * 1.15 + vec3(0.2), 0.3);
     vec3 skyFill = uColorSky * 1.45 + vec3(0.14, 0.22, 0.34);

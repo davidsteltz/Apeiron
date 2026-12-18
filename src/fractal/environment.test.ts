@@ -5,6 +5,7 @@ import {
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
   hexToRgb01,
+  resolveMaterialShaderIndex,
   sunAnglesToDirection,
 } from './environment';
 
@@ -26,12 +27,32 @@ test('sunAnglesToDirection returns a unit vector pointing above horizon', () => 
   assert.ok(y > 0.5 && y < 0.65);
 });
 
-test('applyPalettePreset updates color channels while preserving lighting sliders', () => {
-  const base = {...getDefaultEnvironmentForRealm('mandelbulb'), exposure: 1.4, sunAzimuth: -30};
+test('resolveMaterialShaderIndex maps native materials per realm and explicit overrides cleanly', () => {
+  assert.equal(resolveMaterialShaderIndex('native', 'mandelbulb'), 0);
+  assert.equal(resolveMaterialShaderIndex('native', 'menger'), 1);
+  assert.equal(resolveMaterialShaderIndex('native', 'apollonian'), 2);
+  assert.equal(resolveMaterialShaderIndex('native', 'kleinian'), 3);
+
+  assert.equal(resolveMaterialShaderIndex('masonry', 'mandelbulb'), 1);
+  assert.equal(resolveMaterialShaderIndex('crystal', 'menger'), 2);
+  assert.equal(resolveMaterialShaderIndex('basalt', 'apollonian'), 3);
+  assert.equal(resolveMaterialShaderIndex('coral', 'kleinian'), 0);
+});
+
+test('applyPalettePreset updates color channels while preserving lighting and texture settings', () => {
+  const base = {
+    ...getDefaultEnvironmentForRealm('mandelbulb'),
+    exposure: 1.4,
+    sunAzimuth: -30,
+    materialId: 'crystal' as const,
+    textureStrength: 0.9,
+  };
   const next = applyPalettePreset(base, 'glacial-jade');
   assert.equal(next.paletteId, 'glacial-jade');
   assert.equal(next.exposure, 1.4);
   assert.equal(next.sunAzimuth, -30);
+  assert.equal(next.materialId, 'crystal');
+  assert.equal(next.textureStrength, 0.9);
   assert.equal(next.colorHighlight, '#4dc2b8');
 });
 
@@ -39,6 +60,8 @@ test('applyEnvOverrides parses valid VITE_FRACTAL_* vars and safely ignores inva
   const base = getDefaultEnvironmentForRealm('menger');
   const next = applyEnvOverrides(base, {
     VITE_FRACTAL_PALETTE: 'alpine-slate',
+    VITE_FRACTAL_MATERIAL: 'basalt',
+    VITE_FRACTAL_TEXTURE: '0.88',
     VITE_FRACTAL_SUN_AZIMUTH: '-90',
     VITE_FRACTAL_SUN_ELEVATION: '65',
     VITE_FRACTAL_KEY_INTENSITY: '2.0',
@@ -49,6 +72,8 @@ test('applyEnvOverrides parses valid VITE_FRACTAL_* vars and safely ignores inva
     VITE_FRACTAL_COLOR_SKY: 'not-a-hex',
   });
   assert.equal(next.paletteId, 'custom');
+  assert.equal(next.materialId, 'basalt');
+  assert.equal(next.textureStrength, 0.88);
   assert.equal(next.sunAzimuth, -90);
   assert.equal(next.sunElevation, 65);
   assert.equal(next.keyIntensity, 2.0);

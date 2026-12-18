@@ -56,6 +56,8 @@ test('buildRenderSignature stays identical when stationary and changes on any vi
     ambientOcclusion: 0.72,
     specular: 0.45,
     exposure: 1.12,
+    materialIndex: 0,
+    textureStrength: 0.72,
     colorShadow: '#232833',
     colorMid: '#8a857e',
     colorHighlight: '#e8d7b9',
@@ -70,6 +72,14 @@ test('buildRenderSignature stays identical when stationary and changes on any vi
   assert.notEqual(
     buildRenderSignature(base),
     buildRenderSignature({...base, sunAzimuth: 40}),
+  );
+  assert.notEqual(
+    buildRenderSignature(base),
+    buildRenderSignature({...base, materialIndex: 2}),
+  );
+  assert.notEqual(
+    buildRenderSignature(base),
+    buildRenderSignature({...base, textureStrength: 0.25}),
   );
   assert.notEqual(
     buildRenderSignature(base),

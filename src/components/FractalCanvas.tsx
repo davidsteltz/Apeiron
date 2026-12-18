@@ -1,6 +1,7 @@
 import {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
 import {
   hexToRgb01,
+  resolveMaterialShaderIndex,
   sunAnglesToDirection,
   type EnvironmentSettings,
 } from '../fractal/environment';
@@ -98,6 +99,8 @@ interface CompiledRealmProgram {
   locAoStrength: WebGLUniformLocation | null;
   locSpecular: WebGLUniformLocation | null;
   locExposure: WebGLUniformLocation | null;
+  locMaterialMode: WebGLUniformLocation | null;
+  locTextureStrength: WebGLUniformLocation | null;
   locColorShadow: WebGLUniformLocation | null;
   locColorMid: WebGLUniformLocation | null;
   locColorHighlight: WebGLUniformLocation | null;
@@ -167,6 +170,8 @@ function buildRealmProgram(
     locAoStrength: gl.getUniformLocation(program, 'uAoStrength'),
     locSpecular: gl.getUniformLocation(program, 'uSpecular'),
     locExposure: gl.getUniformLocation(program, 'uExposure'),
+    locMaterialMode: gl.getUniformLocation(program, 'uMaterialMode'),
+    locTextureStrength: gl.getUniformLocation(program, 'uTextureStrength'),
     locColorShadow: gl.getUniformLocation(program, 'uColorShadow'),
     locColorMid: gl.getUniformLocation(program, 'uColorMid'),
     locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
@@ -523,6 +528,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const realm = getRealmById(activeRealmId);
         const cam = cameraRef.current;
 
+        const materialIndex = resolveMaterialShaderIndex(activeEnv.materialId, activeRealmId);
+
         const sig = buildRenderSignature({
           realmId: activeRealmId,
           width: canvas.width,
@@ -542,6 +549,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           ambientOcclusion: activeEnv.ambientOcclusion,
           specular: activeEnv.specular,
           exposure: activeEnv.exposure,
+          materialIndex,
+          textureStrength: activeEnv.textureStrength,
           colorShadow: activeEnv.colorShadow,
           colorMid: activeEnv.colorMid,
           colorHighlight: activeEnv.colorHighlight,
@@ -582,6 +591,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         gl.uniform1f(compiled.locAoStrength, activeEnv.ambientOcclusion);
         gl.uniform1f(compiled.locSpecular, activeEnv.specular);
         gl.uniform1f(compiled.locExposure, activeEnv.exposure);
+        gl.uniform1i(compiled.locMaterialMode, materialIndex);
+        gl.uniform1f(compiled.locTextureStrength, activeEnv.textureStrength);
         gl.uniform3f(compiled.locColorShadow, cShadow[0], cShadow[1], cShadow[2]);
         gl.uniform3f(compiled.locColorMid, cMid[0], cMid[1], cMid[2]);
         gl.uniform3f(compiled.locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);

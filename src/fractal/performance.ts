@@ -111,6 +111,8 @@ export interface RenderSignatureInput {
   ambientOcclusion: number;
   specular: number;
   exposure: number;
+  materialIndex: number;
+  textureStrength: number;
   colorShadow: string;
   colorMid: string;
   colorHighlight: string;
@@ -141,6 +143,8 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.ambientOcclusion.toFixed(3),
     input.specular.toFixed(3),
     input.exposure.toFixed(3),
+    input.materialIndex,
+    input.textureStrength.toFixed(3),
     input.colorShadow,
     input.colorMid,
     input.colorHighlight,
