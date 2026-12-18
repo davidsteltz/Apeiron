@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Archivo", ui-sans-serif, system-ui, sans-serif;
   --font-editorial: "Cormorant Garamond", Georgia, "Times New Roman", serif;
   --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
@@ -22,19 +22,83 @@ body,
   overscroll-behavior: none;
   background-color: #090b10;
   font-family: var(--font-sans);
+  font-optical-sizing: auto;
+  font-kerning: normal;
+  font-variant-ligatures: common-ligatures contextual;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
+/* Display sans — Archivo variable with optical kerning and firm dark-mode width */
 .font-display {
   font-family: var(--font-display);
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1, "ss01" 1;
+  font-variation-settings: "wdth" 102, "wght" 600;
+  letter-spacing: -0.018em;
 }
 
+/* Editorial & polytonic Greek — Cormorant Garamond with classical ligatures and oldstyle figures */
 .font-editorial {
   font-family: var(--font-editorial);
+  font-kerning: normal;
+  font-optical-sizing: auto;
+  font-variant-ligatures: common-ligatures contextual discretionary-ligatures;
+  font-feature-settings: "kern" 1, "liga" 1, "dlig" 1, "clig" 1, "onum" 1, "pnum" 1;
 }
 
+/* Technical readouts & mathematical notation — tabular lining figures with slashed zeros & ligatures */
 .font-mono-tabular {
   font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-kerning: normal;
+  font-variant-numeric: tabular-nums lining-nums slashed-zero;
+  font-feature-settings: "tnum" 1, "lnum" 1, "zero" 1, "calt" 1, "liga" 1;
+}
+
+/* True small-caps styling for historical eras & classical abbreviations */
+.font-small-caps {
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
+}
+
+/* Optical left-edge compensation for large capital 'A' so diagonal apex sits flush with the left rail */
+.optical-hang-a {
+  margin-left: -0.045em;
+}
+
+/* Subtle bespoke pair kerning inside the monumental 'Apeiron' wordmark */
+.kern-ap {
+  margin-right: -0.014em;
+}
+
+.kern-ro {
+  margin-right: -0.01em;
+}
+
+/* Slow, meditative variable-font breath: gently expands wider & thinner on inhale, gathers firmer on exhale */
+@keyframes apeiron-breathe {
+  0%,
+  100% {
+    font-variation-settings: "wdth" 95, "wght" 580;
+    letter-spacing: -0.032em;
+  }
+  50% {
+    font-variation-settings: "wdth" 116, "wght" 320;
+    letter-spacing: -0.012em;
+  }
+}
+
+.apeiron-breathing-title {
+  font-family: var(--font-display);
+  font-kerning: normal;
+  font-feature-settings: "kern" 1, "liga" 1, "calt" 1, "ss01" 1;
+  font-variation-settings: "wdth" 104, "wght" 520;
+  letter-spacing: -0.024em;
+  animation: apeiron-breathe 11s ease-in-out infinite;
+  white-space: nowrap;
 }
 
 /* Custom minimal range slider for architectural HUD */
@@ -88,6 +152,12 @@ input[type="range"].fractal-slider::-moz-range-thumb {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .apeiron-breathing-title {
+    animation: none !important;
+    font-variation-settings: "wdth" 104, "wght" 540;
+    letter-spacing: -0.024em;
+  }
+
   *,
   *::before,
   *::after {

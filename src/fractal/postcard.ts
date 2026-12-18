@@ -196,15 +196,24 @@ export function renderPostcardCanvas(
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = '#f4f6fa';
-  ctx.font = `600 ${titleSize}px "Outfit", ui-sans-serif, system-ui, sans-serif`;
+  ctx.font = `600 ${titleSize}px "Archivo", ui-sans-serif, system-ui, sans-serif`;
+  if ('letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '-0.02em';
+  }
   ctx.fillText('Apeiron', brandX, titleBaselineY);
 
   const titleWidth = ctx.measureText('Apeiron').width;
-  ctx.fillStyle = 'rgba(226, 168, 84, 0.92)';
+  if ('letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.015em';
+  }
+  ctx.fillStyle = 'rgba(226, 168, 84, 0.94)';
   ctx.font = `italic 400 ${greekSize}px "Cormorant Garamond", Georgia, serif`;
-  ctx.fillText('ἄπειρον', brandX + titleWidth + Math.round(12 * scaleFactor), titleBaselineY);
+  ctx.fillText('ἄπειρον', brandX + titleWidth + Math.round(13 * scaleFactor), titleBaselineY);
 
   if (trimmedCaption) {
+    if ('letterSpacing' in ctx) {
+      (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.005em';
+    }
     ctx.fillStyle = '#aeb8ca';
     ctx.font = `italic 400 ${captionSize}px "Cormorant Garamond", Georgia, serif`;
     ctx.fillText(
@@ -218,13 +227,19 @@ export function renderPostcardCanvas(
   // Right-aligned Realm & 3D Coordinate Stamp
   ctx.textAlign = 'right';
   ctx.fillStyle = '#e8edf7';
-  ctx.font = `500 ${Math.round(18 * scaleFactor)}px "Outfit", ui-sans-serif, system-ui, sans-serif`;
+  if ('letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '-0.012em';
+  }
+  ctx.font = `600 ${Math.round(18 * scaleFactor)}px "Archivo", ui-sans-serif, system-ui, sans-serif`;
   ctx.fillText(
     metadata.realmName,
     rightX,
     footerCenterY - Math.round(3 * scaleFactor),
   );
 
+  if ('letterSpacing' in ctx) {
+    (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.01em';
+  }
   ctx.fillStyle = '#8f9bb0';
   ctx.font = `400 ${metaSize}px "JetBrains Mono", ui-monospace, monospace`;
   const coordLine = `X ${formatCoord(metadata.x)} · Y ${formatCoord(metadata.y)} · Z ${formatCoord(metadata.z)}`;

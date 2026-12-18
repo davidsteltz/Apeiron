@@ -18,16 +18,16 @@ export function TitleOverlay({
       className="fixed inset-0 z-20 flex flex-col justify-between pointer-events-none"
       style={{
         background:
-          'linear-gradient(95deg, rgba(9, 11, 16, 0.9) 0%, rgba(9, 11, 16, 0.58) 40%, rgba(9, 11, 16, 0.08) 72%, transparent 100%)',
+          'linear-gradient(95deg, rgba(9, 11, 16, 0.92) 0%, rgba(9, 11, 16, 0.62) 42%, rgba(9, 11, 16, 0.10) 74%, transparent 100%)',
       }}
     >
       <div className="flex-1 flex items-center px-8 sm:px-14 lg:px-20 bg-[#090b10]/55 sm:bg-transparent">
-        <div className="max-w-md pointer-events-auto">
-          {/* Bespoke inline SVG geometric fractal emblem */}
-          <div className="mb-6 flex items-center gap-3.5">
+        <div className="max-w-lg pointer-events-auto">
+          {/* Bespoke geometric fractal emblem + current realm formula */}
+          <div className="mb-7 flex items-center gap-3.5">
             <svg
-              width="44"
-              height="44"
+              width="42"
+              height="42"
               viewBox="0 0 44 44"
               fill="none"
               xmlns="http://www.w3.org/2000/svg"
@@ -56,47 +56,71 @@ export function TitleOverlay({
               <line x1="39" y1="31.5" x2="27.5" y2="25.3" stroke="rgba(237, 240, 245, 0.25)" strokeWidth="1" />
               <line x1="5" y1="31.5" x2="16.5" y2="25.3" stroke="rgba(237, 240, 245, 0.25)" strokeWidth="1" />
             </svg>
-            <div className="text-xs text-[#9aa5b8] tracking-wide font-mono-tabular">
-              {realm.name} · {realm.formula}
+            <div className="flex items-baseline gap-2 text-xs text-[#9aa5b8] font-mono-tabular tracking-[0.015em]">
+              <span className="text-[#cfd7e6]">{realm.name}</span>
+              <span aria-hidden="true" className="text-white/25">
+                ·
+              </span>
+              <span>{realm.formula}</span>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
-            <h1
-              className="font-display text-5xl sm:text-6xl font-semibold tracking-tight text-[#f4f6fa] leading-[1.04]"
-              style={{textWrap: 'balance'}}
-            >
-              Apeiron
-            </h1>
+          {/* Dedicated breathing variable wordmark line — zero layout shift on neighbors */}
+          <h1
+            data-testid="apeiron-wordmark"
+            className="apeiron-breathing-title optical-hang-a text-[3.4rem] sm:text-[4.35rem] text-[#f4f6fa] leading-[0.98] select-text"
+          >
+            <span className="kern-ap">A</span>pei<span className="kern-ro">r</span>on
+          </h1>
+
+          {/* Polytonic Greek companion + morphological etymology locked to left spine */}
+          <div className="mt-2.5 flex flex-wrap items-baseline gap-x-3.5 gap-y-1">
             <span
               lang="grc"
               aria-label="Ancient Greek: apeiron"
-              className="font-editorial italic text-3xl sm:text-[34px] font-normal text-[#e2a854]/90 leading-none tracking-[0.02em]"
+              className="font-editorial italic text-[28px] sm:text-[32px] font-normal text-[#e2a854]/95 leading-none tracking-[0.015em]"
             >
               ἄπειρον
             </span>
+            <span aria-hidden="true" className="text-white/20 text-sm select-none">
+              /
+            </span>
+            <span className="text-[11.5px] text-[#95a1b6] font-mono-tabular tracking-[0.015em]">
+              <span lang="grc" className="font-editorial italic text-[14px] text-[#d5ddeb] mr-1">
+                ἀ-
+              </span>
+              without
+              <span aria-hidden="true" className="mx-1.5 text-white/25">
+                ·
+              </span>
+              <span lang="grc" className="font-editorial italic text-[14px] text-[#d5ddeb] mr-1">
+                πεῖρας
+              </span>
+              boundary
+            </span>
           </div>
 
-          <figure className="mt-5 border-l border-[#e2a854]/45 pl-3.5 max-w-sm">
-            <div className="text-[11px] tracking-wide text-[#95a1b6] font-mono-tabular">
-              <span lang="grc" className="font-editorial italic text-[13px] text-[#cfd7e6]">
-                ἀ-
-              </span>{' '}
-              without ·{' '}
-              <span lang="grc" className="font-editorial italic text-[13px] text-[#cfd7e6]">
-                πεῖρας
-              </span>{' '}
-              boundary
-            </div>
-            <blockquote className="mt-1.5 font-editorial italic text-[19px] sm:text-[21px] text-[#e6ebf5] leading-[1.35]">
+          {/* Philosophical definition separated by a quiet top hairline rather than a heavy side bar */}
+          <figure className="mt-5 border-t border-white/10 pt-4 max-w-sm">
+            <blockquote
+              className="font-editorial italic text-[19.5px] sm:text-[21.5px] text-[#e7ecf6] leading-[1.36] tracking-[0.005em]"
+              style={{textWrap: 'pretty'}}
+            >
               The boundless—where no outer horizon holds, and every limit unfolds into deeper form.
             </blockquote>
-            <figcaption className="mt-1.5 text-[11px] text-[#8490a6] tracking-wide font-mono-tabular">
-              Anaximander of Miletus · c. 550 BCE
+            <figcaption className="mt-2 text-[11px] text-[#8490a6] font-mono-tabular tracking-[0.02em]">
+              Anaximander of Miletus
+              <span aria-hidden="true" className="mx-1.5 text-white/25">
+                ·
+              </span>
+              c. 550 <span className="font-small-caps">bce</span>
             </figcaption>
           </figure>
 
-          <p className="mt-5 text-sm text-[#a6b1c4] leading-relaxed max-w-sm">
+          <p
+            className="mt-5 text-[14px] text-[#a7b2c6] leading-[1.6] tracking-[0.008em] max-w-sm"
+            style={{textWrap: 'pretty'}}
+          >
             Glide through raymarched 3D fractal monuments and sculpt geometry, sunlight, shading,
             and mineral palettes in real time.
           </p>
@@ -106,7 +130,7 @@ export function TitleOverlay({
               type="button"
               data-start="true"
               onClick={onStartExplore}
-              className="px-6 py-3 rounded-lg bg-[#e2a854] hover:bg-[#ebb76b] active:bg-[#d19540] text-[#0c0e14] font-semibold text-sm transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a854]"
+              className="px-6 py-3 rounded-lg bg-[#e2a854] hover:bg-[#ebb76b] active:bg-[#d19540] text-[#0c0e14] font-semibold text-sm tracking-[0.008em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a854]"
             >
               Explore World
             </button>
@@ -116,7 +140,7 @@ export function TitleOverlay({
 
       {/* Single flat borderless control hint in bottom safe margin */}
       <footer className="px-8 sm:px-14 lg:px-20 pb-7 bg-[#090b10]/55 sm:bg-transparent pointer-events-none">
-        <p className="text-xs text-[#95a0b4] tracking-wide font-mono-tabular">
+        <p className="text-[11.5px] text-[#95a0b4] tracking-[0.015em] font-mono-tabular">
           {gamepadConnected
             ? 'L-Stick Fly · R-Stick Look · LT / RT Dive & Rise · A or Start Explore'
             : touchMode

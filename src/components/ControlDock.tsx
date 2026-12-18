@@ -204,10 +204,10 @@ export function ControlDock({
                           : 'bg-[#0d1119] border-white/8 text-[#c3ccdc] hover:bg-[#141a26] hover:text-white'
                       }`}
                     >
-                      <span className="text-xs sm:text-sm font-medium leading-tight truncate w-full">
+                      <span className="font-display text-xs sm:text-[13.5px] leading-tight tracking-[-0.012em] truncate w-full">
                         {item.name}
                       </span>
-                      <span className="mt-1 text-[11px] text-[#8a96ab] font-mono-tabular truncate w-full">
+                      <span className="mt-1 text-[11px] text-[#8a96ab] font-mono-tabular tracking-[0.01em] truncate w-full">
                         {item.formula}
                       </span>
                       <span
@@ -605,10 +605,10 @@ export function ControlDock({
               <div className="mt-3.5 space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                   <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                    <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
                       <span>Flight Speed</span>
                       <span className="font-mono-tabular text-[#e2a854]">
-                        {params.speed.toFixed(2)}x
+                        {params.speed.toFixed(2)}×
                       </span>
                     </span>
                     <input
@@ -625,10 +625,10 @@ export function ControlDock({
                   </label>
 
                   <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                    <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
                       <span>Look Sensitivity</span>
                       <span className="font-mono-tabular text-[#e2a854]">
-                        {flightSettings.lookSensitivity.toFixed(2)}x
+                        {flightSettings.lookSensitivity.toFixed(2)}×
                       </span>
                     </span>
                     <input
