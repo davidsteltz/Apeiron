@@ -32,6 +32,8 @@ interface ControlDockProps {
   onChangeFlightSettings: (next: FlightSettings) => void;
   onResetFlightSettings: () => void;
   gamepad: GamepadConnectionInfo;
+  touchPadEnabled: boolean;
+  onToggleTouchPad: () => void;
   autoOrbit: boolean;
   onToggleAutoOrbit: () => void;
 }
@@ -53,6 +55,8 @@ export function ControlDock({
   onChangeFlightSettings,
   onResetFlightSettings,
   gamepad,
+  touchPadEnabled,
+  onToggleTouchPad,
   autoOrbit,
   onToggleAutoOrbit,
 }: ControlDockProps) {
@@ -641,7 +645,21 @@ export function ControlDock({
                           : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
                       }`}
                     >
-                      Invert Look Y: {flightSettings.invertY ? 'On' : 'Off'}
+                      Invert Y: {flightSettings.invertY ? 'On' : 'Off'}
+                    </button>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={touchPadEnabled}
+                      onClick={onToggleTouchPad}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                        touchPadEnabled
+                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
+                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                      }`}
+                    >
+                      Touch Pad: {touchPadEnabled ? 'On' : 'Off'}
                     </button>
                   </div>
 

@@ -10,6 +10,7 @@ import {
 } from './components/FractalCanvas';
 import {HudChrome} from './components/HudChrome';
 import {TitleOverlay} from './components/TitleOverlay';
+import {TouchFlightOverlay} from './components/TouchFlightOverlay';
 import {
   COLOR_PALETTES,
   applyEnvOverrides,
@@ -20,6 +21,7 @@ import {
 import type {GamepadButtonActions} from './fractal/gamepad';
 import {clamp} from './fractal/math';
 import {FRACTAL_REALMS, getRealmById, type FractalParams, type RealmId} from './fractal/realms';
+import {detectCoarseTouchDevice, type TouchFlightInput} from './fractal/touch';
 import {fractalAudio} from './lib/audioEngine';
 
 type AppMode = 'title' | 'playing' | 'paused';
@@ -53,9 +55,15 @@ export default function App() {
     connected: false,
     name: '',
   });
+  const [touchMode, setTouchMode] = useState<boolean>(() => detectCoarseTouchDevice());
+  const [touchPadEnabled, setTouchPadEnabled] = useState<boolean>(() => detectCoarseTouchDevice());
+  const touchPadOverrideRef = useRef(false);
+
   const [autoOrbit, setAutoOrbit] = useState(false);
   const [dockTab, setDockTab] = useState<DockTab>('realms');
-  const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(
+    () => detectCoarseTouchDevice() && typeof window !== 'undefined' && window.innerWidth < 768,
+  );
   const [hudVisible, setHudVisible] = useState(true);
   const [muted, setMuted] = useState(true);
 
@@ -79,6 +87,22 @@ export default function App() {
     fractalAudio.setMuted(muted);
     fractalAudio.setActive(mode === 'playing');
   }, [muted, mode]);
+
+  const handleTouchDetected = useCallback(() => {
+    setTouchMode(true);
+    if (!touchPadOverrideRef.current) {
+      setTouchPadEnabled(true);
+    }
+  }, []);
+
+  const handleToggleTouchPad = useCallback(() => {
+    touchPadOverrideRef.current = true;
+    setTouchPadEnabled((prev) => !prev);
+  }, []);
+
+  const handleTouchFlight = useCallback((input: TouchFlightInput) => {
+    canvasRef.current?.setTouchFlightInput(input);
+  }, []);
 
   const handleSelectRealm = useCallback((nextId: RealmId) => {
     const nextRealm = getRealmById(nextId);
@@ -110,11 +134,14 @@ export default function App() {
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
+    if (touchMode && typeof window !== 'undefined' && window.innerWidth < 768) {
+      setDockCollapsed(true);
+    }
     canvasRef.current?.resetCamera(true);
     document.body.dataset.state = 'playing';
     setMode('playing');
     fractalAudio.playChime(1.0);
-  }, []);
+  }, [touchMode]);
 
   const handleReturnToTitle = useCallback(() => {
     setMode('title');
@@ -238,6 +265,7 @@ export default function App() {
         onTelemetry={handleTelemetry}
         onGamepadStatus={setGamepad}
         onGamepadAction={handleGamepadAction}
+        onTouchDetected={handleTouchDetected}
       />
 
       {/* Title Screen */}
@@ -245,11 +273,12 @@ export default function App() {
         <TitleOverlay
           realm={realm}
           gamepadConnected={gamepad.connected}
+          touchMode={touchMode}
           onStartExplore={handleStartExplore}
         />
       )}
 
-      {/* Active HUD & Unified Collapsible Control Dock */}
+      {/* Active HUD, Touch Flight Pad & Unified Collapsible Control Dock */}
       {mode !== 'title' && (
         <>
           <HudChrome
@@ -265,6 +294,11 @@ export default function App() {
               setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'))
             }
             onReturnToTitle={handleReturnToTitle}
+          />
+
+          <TouchFlightOverlay
+            visible={mode === 'playing' && touchPadEnabled && dockCollapsed}
+            onChangeFlight={handleTouchFlight}
           />
 
           {mode === 'playing' && (
@@ -293,6 +327,8 @@ export default function App() {
                 setParams((prev) => ({...prev, speed: realm.defaults.speed}));
               }}
               gamepad={gamepad}
+              touchPadEnabled={touchPadEnabled}
+              onToggleTouchPad={handleToggleTouchPad}
               autoOrbit={autoOrbit}
               onToggleAutoOrbit={() => setAutoOrbit((prev) => !prev)}
             />

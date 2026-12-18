@@ -3,12 +3,14 @@ import type {FractalRealm} from '../fractal/realms';
 interface TitleOverlayProps {
   realm: FractalRealm;
   gamepadConnected: boolean;
+  touchMode: boolean;
   onStartExplore: () => void;
 }
 
 export function TitleOverlay({
   realm,
   gamepadConnected,
+  touchMode,
   onStartExplore,
 }: TitleOverlayProps) {
   return (
@@ -117,7 +119,9 @@ export function TitleOverlay({
         <p className="text-xs text-[#95a0b4] tracking-wide font-mono-tabular">
           {gamepadConnected
             ? 'L-Stick Fly · R-Stick Look · LT / RT Dive & Rise · A or Start Explore'
-            : 'WASD Fly · Drag / Arrows Look · Scroll Glide · Gamepad Supported · Enter Start'}
+            : touchMode
+              ? 'Drag Look · Pinch Fly · Two-Finger Pan · Tap Explore'
+              : 'WASD Fly · Drag / Arrows Look · Scroll Glide · Gamepad Supported · Enter Start'}
         </p>
       </footer>
     </div>

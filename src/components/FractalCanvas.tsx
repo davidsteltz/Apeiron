@@ -29,6 +29,12 @@ import {
 } from '../fractal/performance';
 import {getRealmById, type FractalParams, type RealmId} from '../fractal/realms';
 import {createFragmentShaderSource, VERTEX_SHADER_SOURCE} from '../fractal/shaders';
+import {
+  computeTwoFingerGesture,
+  EMPTY_TOUCH_FLIGHT,
+  type TouchFlightInput,
+  type TouchPoint,
+} from '../fractal/touch';
 
 export interface CameraTelemetry {
   x: number;
@@ -57,6 +63,7 @@ export interface GamepadConnectionInfo {
 
 export interface FractalCanvasHandle {
   resetCamera: (instant?: boolean) => void;
+  setTouchFlightInput: (input: TouchFlightInput) => void;
 }
 
 interface FractalCanvasProps {
@@ -69,6 +76,7 @@ interface FractalCanvasProps {
   onTelemetry?: (telemetry: CameraTelemetry) => void;
   onGamepadStatus?: (status: GamepadConnectionInfo) => void;
   onGamepadAction?: (actions: GamepadButtonActions) => void;
+  onTouchDetected?: () => void;
 }
 
 interface CompiledRealmProgram {
@@ -188,6 +196,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       onTelemetry,
       onGamepadStatus,
       onGamepadAction,
+      onTouchDetected,
     },
     ref,
   ) {
@@ -205,6 +214,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       onTelemetry,
       onGamepadStatus,
       onGamepadAction,
+      onTouchDetected,
     });
     propsRef.current = {
       realmId,
@@ -216,6 +226,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       onTelemetry,
       onGamepadStatus,
       onGamepadAction,
+      onTouchDetected,
     };
 
     const initialRealm = getRealmById(realmId);
@@ -224,14 +235,12 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     );
     const lastRealmRef = useRef<RealmId>(realmId);
     const keysRef = useRef<Set<string>>(new Set());
-    const draggingRef = useRef<{active: boolean; lastX: number; lastY: number}>({
-      active: false,
-      lastX: 0,
-      lastY: 0,
-    });
-    // Pending pointer look & wheel dolly accumulators drained smoothly each frame
+    const activePointersRef = useRef<Map<number, TouchPoint>>(new Map());
+    // Pending pointer look, wheel/pinch dolly & two-finger pan accumulators drained smoothly each frame
     const pointerPendingRef = useRef<{yaw: number; pitch: number}>({yaw: 0, pitch: 0});
     const wheelPendingRef = useRef<number>(0);
+    const touchPanPendingRef = useRef<{right: number; up: number}>({right: 0, up: 0});
+    const touchFlightRef = useRef<TouchFlightInput>({...EMPTY_TOUCH_FLIGHT});
     // Smooth glide target when resetting camera in-flight (cancelled instantly by user input)
     const resetGlideRef = useRef<{active: boolean; remaining: number}>({
       active: false,
@@ -246,6 +255,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
         pointerPendingRef.current = {yaw: 0, pitch: 0};
         wheelPendingRef.current = 0;
+        touchPanPendingRef.current = {right: 0, up: 0};
         resetGlideRef.current = {active: false, remaining: 0};
       }
     }, [realmId]);
@@ -256,6 +266,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         resetCamera: (instant = false) => {
           pointerPendingRef.current = {yaw: 0, pitch: 0};
           wheelPendingRef.current = 0;
+          touchPanPendingRef.current = {right: 0, up: 0};
           if (instant) {
             const realm = getRealmById(propsRef.current.realmId);
             cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
@@ -263,6 +274,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           } else {
             resetGlideRef.current = {active: true, remaining: 0.95};
           }
+        },
+        setTouchFlightInput: (input: TouchFlightInput) => {
+          touchFlightRef.current = input;
         },
       }),
       [],
@@ -372,31 +386,69 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       };
       const clearInputs = () => {
         keysRef.current.clear();
-        draggingRef.current.active = false;
+        activePointersRef.current.clear();
         pointerPendingRef.current = {yaw: 0, pitch: 0};
         wheelPendingRef.current = 0;
+        touchPanPendingRef.current = {right: 0, up: 0};
+        touchFlightRef.current = {...EMPTY_TOUCH_FLIGHT};
       };
 
       const onPointerDown = (e: PointerEvent) => {
         if (propsRef.current.mode !== 'playing') return;
-        if (e.button !== 0) return;
-        draggingRef.current = {active: true, lastX: e.clientX, lastY: e.clientY};
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        if (e.pointerType === 'touch') {
+          propsRef.current.onTouchDetected?.();
+        }
+        activePointersRef.current.set(e.pointerId, {x: e.clientX, y: e.clientY});
         canvas.setPointerCapture?.(e.pointerId);
       };
       const onPointerMove = (e: PointerEvent) => {
-        if (!draggingRef.current.active) return;
-        const dx = e.clientX - draggingRef.current.lastX;
-        const dy = e.clientY - draggingRef.current.lastY;
-        draggingRef.current.lastX = e.clientX;
-        draggingRef.current.lastY = e.clientY;
-        const sens = propsRef.current.flightSettings.lookSensitivity;
-        const pitchSign = propsRef.current.flightSettings.invertY ? 1 : -1;
-        pointerPendingRef.current.yaw += dx * 0.0038 * sens;
-        pointerPendingRef.current.pitch += dy * 0.0038 * sens * pitchSign;
+        const pointers = activePointersRef.current;
+        const prev = pointers.get(e.pointerId);
+        if (!prev) return;
+
+        const nextPoint: TouchPoint = {x: e.clientX, y: e.clientY};
+        if (pointers.size === 1) {
+          const dx = nextPoint.x - prev.x;
+          const dy = nextPoint.y - prev.y;
+          pointers.set(e.pointerId, nextPoint);
+          const sens = propsRef.current.flightSettings.lookSensitivity;
+          const pitchSign = propsRef.current.flightSettings.invertY ? 1 : -1;
+          const gain = e.pointerType === 'touch' ? 0.0046 : 0.0038;
+          pointerPendingRef.current.yaw += dx * gain * sens;
+          pointerPendingRef.current.pitch += dy * gain * sens * pitchSign;
+        } else {
+          const entries = Array.from(pointers.entries());
+          const [idA, prevA] = entries[0];
+          const [idB, prevB] = entries[1];
+          pointers.set(e.pointerId, nextPoint);
+          if (e.pointerId === idA || e.pointerId === idB) {
+            const nextA = e.pointerId === idA ? nextPoint : prevA;
+            const nextB = e.pointerId === idB ? nextPoint : prevB;
+            const gesture = computeTwoFingerGesture(
+              prevA,
+              prevB,
+              nextA,
+              nextB,
+              Math.min(window.innerWidth, window.innerHeight),
+            );
+            wheelPendingRef.current = clamp(wheelPendingRef.current + gesture.dolly, -2.6, 2.6);
+            touchPanPendingRef.current.right = clamp(
+              touchPanPendingRef.current.right + gesture.panRight,
+              -1.6,
+              1.6,
+            );
+            touchPanPendingRef.current.up = clamp(
+              touchPanPendingRef.current.up + gesture.panUp,
+              -1.6,
+              1.6,
+            );
+          }
+        }
       };
       const onPointerUp = (e: PointerEvent) => {
-        if (draggingRef.current.active) {
-          draggingRef.current.active = false;
+        if (activePointersRef.current.has(e.pointerId)) {
+          activePointersRef.current.delete(e.pointerId);
           canvas.releasePointerCapture?.(e.pointerId);
         }
       };
@@ -440,6 +492,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       canvas.addEventListener('wheel', onWheel, {passive: false});
       window.addEventListener('pointermove', onPointerMove);
       window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', onPointerUp);
       window.addEventListener('gamepadconnected', onGamepadConnected);
       window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
 
@@ -645,13 +698,22 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
               keys.has('ArrowUp') ||
               keys.has('ArrowDown');
 
+            const tf = touchFlightRef.current;
+            const hasTouchFlight =
+              Math.abs(tf.forward) > 1e-4 ||
+              Math.abs(tf.right) > 1e-4 ||
+              Math.abs(tf.up) > 1e-4;
+
             const hasPointerMove =
-              draggingRef.current.active ||
+              activePointersRef.current.size > 0 ||
               Math.abs(pointerPendingRef.current.yaw) > 1e-4 ||
               Math.abs(pointerPendingRef.current.pitch) > 1e-4 ||
-              Math.abs(wheelPendingRef.current) > 1e-3;
+              Math.abs(wheelPendingRef.current) > 1e-3 ||
+              Math.abs(touchPanPendingRef.current.right) > 1e-3 ||
+              Math.abs(touchPanPendingRef.current.up) > 1e-3;
 
-            const hasManualMove = hasKeyMove || hasPointerMove || padSample.hasFlightInput;
+            const hasManualMove =
+              hasKeyMove || hasPointerMove || hasTouchFlight || padSample.hasFlightInput;
 
             if (hasManualMove) {
               resetGlideRef.current = {active: false, remaining: 0};
@@ -718,15 +780,30 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                 wheelPendingRef.current = 0;
               }
 
-              const forward = clamp(keyFwd + padSample.forward, -1, 1);
-              const right = clamp(keyRight + padSample.right, -1, 1);
-              const up = clamp(keyUp + padSample.up, -1, 1);
+              const panAlpha = 1 - Math.exp(-11 * dt);
+              const stepPanRight = touchPanPendingRef.current.right * panAlpha;
+              const stepPanUp = touchPanPendingRef.current.up * panAlpha;
+              touchPanPendingRef.current.right -= stepPanRight;
+              touchPanPendingRef.current.up -= stepPanUp;
+              if (Math.abs(touchPanPendingRef.current.right) < 1e-4) {
+                touchPanPendingRef.current.right = 0;
+              }
+              if (Math.abs(touchPanPendingRef.current.up) < 1e-4) {
+                touchPanPendingRef.current.up = 0;
+              }
+
+              const forward = clamp(keyFwd + padSample.forward + tf.forward, -1, 1);
+              const right = clamp(keyRight + padSample.right + tf.right + stepPanRight * 3.0, -1, 1);
+              const up = clamp(keyUp + padSample.up + tf.up + stepPanUp * 3.0, -1, 1);
               const yawRate =
                 keyYaw * 1.55 * curFlight.lookSensitivity + padSample.lookYaw * 1.95;
               const pitchRate =
                 keyPitch * 1.2 * curFlight.lookSensitivity + padSample.lookPitch * 1.45;
-              const boost =
-                keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : padSample.boost;
+              const boost = Math.max(
+                keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0,
+                padSample.boost,
+                tf.boost,
+              );
 
               const curCam = cameraRef.current;
               const hasResidualMotion =
@@ -828,6 +905,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         canvas.removeEventListener('wheel', onWheel);
         window.removeEventListener('pointermove', onPointerMove);
         window.removeEventListener('pointerup', onPointerUp);
+        window.removeEventListener('pointercancel', onPointerUp);
         window.removeEventListener('gamepadconnected', onGamepadConnected);
         window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
         canvas.removeEventListener('webglcontextlost', handleContextLost);
@@ -864,7 +942,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           ref={canvasRef}
           data-testid="fractal-canvas"
           aria-label="Interactive 3D fractal world viewport"
-          className={`block h-full w-full select-none ${
+          className={`block h-full w-full select-none touch-none ${
             mode === 'playing' ? 'cursor-grab active:cursor-grabbing' : 'cursor-default'
           }`}
         />
