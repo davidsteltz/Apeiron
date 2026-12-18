@@ -39,7 +39,8 @@ test('cinema lens fStopToWorldAperture and computeAutoDof produce calibrated sha
   const medium = fStopToWorldAperture(4.0, 2.0);
   const stoppedDown = fStopToWorldAperture(16, 2.0);
   assert.ok(wideOpen > medium);
-  assert.ok(medium > 0.005);
+  assert.ok(medium > 0.003);
+  assert.ok(wideOpen <= 0.022);
   assert.equal(stoppedDown, 0);
 
   const locked = computeAutoDof(3.5, false, 2, {
@@ -48,7 +49,7 @@ test('cinema lens fStopToWorldAperture and computeAutoDof produce calibrated sha
     fStop: 2.0,
   });
   assert.equal(locked.focusDist, 1.65);
-  assert.ok(locked.aperture > 0.015);
+  assert.ok(locked.aperture > 0.006 && locked.aperture <= 0.022);
 
   const movingLocked = computeAutoDof(3.5, true, 2, {
     locked: true,

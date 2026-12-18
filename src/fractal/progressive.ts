@@ -69,10 +69,10 @@ export function getApertureOffset(sampleIndex: number): [number, number] {
 export function fStopToWorldAperture(fStop: number, focusDist: number): number {
   const safeF = Math.max(1.2, Math.min(16, fStop));
   if (safeF >= 15.5) return 0;
-  // Scale aperture proportionally with focal distance (clamped) so bokeh feels consistent across scales
-  const distScale = Math.max(0.45, Math.min(2.3, focusDist * 0.62));
-  const raw = (0.036 / safeF) * distScale;
-  return Math.max(0, Math.min(0.056, raw));
+  // Scale aperture gently with focal distance for radius-1 fractal architecture so bokeh stays lush and clean
+  const distScale = Math.max(0.5, Math.min(1.65, focusDist * 0.52));
+  const raw = (0.017 / safeF) * distScale;
+  return Math.max(0, Math.min(0.022, raw));
 }
 
 /**
@@ -103,10 +103,10 @@ export function computeAutoDof(
   if (isMoving || sampleIndex <= 0) {
     return {focusDist, aperture: 0};
   }
-  // Smoothly ramp automatic macro bokeh only when hovering within ~1.35 units of surface detail
-  const closeness = Math.max(0, Math.min(1, (1.35 - surfaceDistance) / 1.1));
+  // Smoothly ramp automatic macro bokeh only when hovering within ~1.2 units of surface detail
+  const closeness = Math.max(0, Math.min(1, (1.2 - surfaceDistance) / 0.95));
   const smooth = closeness * closeness * (3 - 2 * closeness);
-  const aperture = smooth * 0.0085;
+  const aperture = smooth * 0.0045;
   return {focusDist, aperture};
 }
 

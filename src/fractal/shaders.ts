@@ -896,8 +896,8 @@ void main() {
   #endif
 
   // Jump past empty air using a conservative 3x3 minimum across the quarter-res depth pre-pass
-  // (automatically bypassed on wide-open cinema bokeh passes where aperture rays span beyond pinhole cones)
-  if (shouldMarch && uUseDepthPrepass == 1 && uDofAperture <= 0.011) {
+  // (automatically bypassed on cinema bokeh passes where aperture rays span beyond pinhole cones)
+  if (shouldMarch && uUseDepthPrepass == 1 && uDofAperture <= 0.003) {
     vec2 duv = uDepthInvRes * 1.15;
     vec2 dBase = vUv * uDepthUvScale;
     vec2 dMax = max(vec2(0.0), uDepthUvScale - uDepthInvRes * 0.5);
@@ -1067,8 +1067,15 @@ void main() {
     col += sunColor * godRay * (0.045 + 0.14 * miePhase) * clamp(uKeyIntensity * 0.6, 0.25, 1.4) * clamp(fogDensity * 3.8, 0.35, 1.15);
   }
 
-  // Progressive linear HDR accumulation blend
+  // Progressive linear HDR accumulation blend with soft specular firefly suppression on DoF samples
   vec3 finalLinear = max(col, vec3(0.0));
+  if (uDofAperture > 0.0005) {
+    float luma = dot(finalLinear, vec3(0.2126, 0.7152, 0.0722));
+    if (luma > 2.8) {
+      float softLuma = 2.8 + (luma - 2.8) / (1.0 + (luma - 2.8) * 0.48);
+      finalLinear *= softLuma / max(luma, 1e-5);
+    }
+  }
   if (uBlendWeight < 0.999) {
     vec2 prevUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
     vec3 prevLinear = decodeAccum(texture(uPrevAccum, prevUv).rgb);

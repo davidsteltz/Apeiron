@@ -40,7 +40,7 @@ test('computeAutoDof stays sharp while moving or far away and enables subtle mac
   assert.equal(computeAutoDof(2.4, false, 3).aperture, 0);
 
   const macro = computeAutoDof(0.4, false, 2);
-  assert.ok(macro.aperture > 0.004 && macro.aperture <= 0.0085);
+  assert.ok(macro.aperture > 0.002 && macro.aperture <= 0.0045);
   assert.ok(macro.focusDist >= 0.18);
 });
 

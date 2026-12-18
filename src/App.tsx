@@ -207,19 +207,12 @@ export default function App() {
   const handleSelectVista = useCallback((vista: CuratedVista) => {
     setActiveVistaId(vista.id);
     setAutoOrbit(false);
+    setCinemaFocus((prev) => ({...prev, locked: false}));
+    setFocusReticle(null);
     canvasRef.current?.glideToPose(
       {pos: vista.pos, yaw: vista.yaw, pitch: vista.pitch},
       false,
     );
-    if (vista.focusDist !== undefined) {
-      setCinemaFocus((prev) => ({
-        ...prev,
-        locked: true,
-        focusDist: vista.focusDist!,
-      }));
-    } else {
-      setCinemaFocus((prev) => ({...prev, locked: false}));
-    }
     fractalAudio.playChime(1.18);
   }, []);
 
@@ -463,6 +456,7 @@ export default function App() {
         livingDrift={livingDrift}
         onTelemetry={handleTelemetry}
         onFocusPull={handleFocusPull}
+        onFocusAutoRelease={handleClearFocus}
         onPoseSettled={syncShareHash}
         onGamepadStatus={setGamepad}
         onGamepadAction={handleGamepadAction}

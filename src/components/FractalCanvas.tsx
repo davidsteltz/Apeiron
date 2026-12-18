@@ -110,6 +110,7 @@ interface FractalCanvasProps {
   livingDrift: boolean;
   onTelemetry?: (telemetry: CameraTelemetry) => void;
   onFocusPull?: (event: FocusPullEvent) => void;
+  onFocusAutoRelease?: () => void;
   onPoseSettled?: (pose: CameraPose) => void;
   onGamepadStatus?: (status: GamepadConnectionInfo) => void;
   onGamepadAction?: (actions: GamepadButtonActions) => void;
@@ -386,6 +387,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       livingDrift,
       onTelemetry,
       onFocusPull,
+      onFocusAutoRelease,
       onPoseSettled,
       onGamepadStatus,
       onGamepadAction,
@@ -408,6 +410,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       livingDrift,
       onTelemetry,
       onFocusPull,
+      onFocusAutoRelease,
       onPoseSettled,
       onGamepadStatus,
       onGamepadAction,
@@ -424,6 +427,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       livingDrift,
       onTelemetry,
       onFocusPull,
+      onFocusAutoRelease,
       onPoseSettled,
       onGamepadStatus,
       onGamepadAction,
@@ -452,9 +456,12 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       remaining: 0,
       target: null,
     });
-    // Live cinema focus rack state for smooth focal plane transitions
+    // Live cinema focus rack state for smooth focal plane transitions & flight auto-release anchor
     const rackedFocusDistRef = useRef<number>(cinemaFocus.focusDist);
     const wasFocusLockedRef = useRef<boolean>(cinemaFocus.locked);
+    const focusAnchorPosRef = useRef<Vec3 | null>(
+      cinemaFocus.locked ? {...cameraRef.current.pos} : null,
+    );
     // Live drifted parameters (updated at 60fps when Living Drift is active without React state churn)
     const driftTimeRef = useRef<number>(0);
     const effectivePowerRef = useRef<number>(params.power);
@@ -982,8 +989,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         // Accumulate extra Halton disc samples when Cinema Focus shallow bokeh is active
         const maxProgressiveSamples = activeFocus.locked
           ? isSoftwareGl
-            ? 8
-            : 16
+            ? 10
+            : 28
           : isSoftwareGl
             ? 3
             : 8;
@@ -1161,7 +1168,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       captureFnRef.current = () => {
         if (disposed || contextLost) return null;
         const focusLocked = propsRef.current.cinemaFocus.locked;
-        const minSamples = focusLocked ? (isSoftwareGl ? 7 : 14) : isSoftwareGl ? 2 : 4;
+        const minSamples = focusLocked ? (isSoftwareGl ? 8 : 20) : isSoftwareGl ? 2 : 4;
         const isFullRes =
           activeRenderW === canvas.width && activeRenderH === canvas.height;
         const needsBurst = !isFullRes || completedSamples < minSamples;
@@ -1329,6 +1336,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             if (curFocus.locked) {
               if (!wasFocusLockedRef.current) {
                 rackedFocusDistRef.current = curFocus.focusDist;
+                focusAnchorPosRef.current = {...cameraRef.current.pos};
               } else {
                 const focusDiff = Math.abs(rackedFocusDistRef.current - curFocus.focusDist);
                 if (focusDiff > 0.018) {
@@ -1341,9 +1349,23 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                 } else {
                   rackedFocusDistRef.current = curFocus.focusDist;
                 }
+                // Auto-release stale focus lock if the user flies significantly away from where they tapped
+                const anchor = focusAnchorPosRef.current;
+                if (anchor) {
+                  const movedFromAnchor = Math.hypot(
+                    cameraRef.current.pos.x - anchor.x,
+                    cameraRef.current.pos.y - anchor.y,
+                    cameraRef.current.pos.z - anchor.z,
+                  );
+                  if (movedFromAnchor > 0.38) {
+                    focusAnchorPosRef.current = null;
+                    propsRef.current.onFocusAutoRelease?.();
+                  }
+                }
               }
             } else {
               rackedFocusDistRef.current = curFocus.focusDist;
+              focusAnchorPosRef.current = null;
             }
             wasFocusLockedRef.current = curFocus.locked;
 
