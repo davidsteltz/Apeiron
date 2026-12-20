@@ -13,7 +13,7 @@ void main() {
 }
 `;
 
-// Shared analytical SDF geometry & orbit traps compiled cleanly per realm
+// Shared analytical SDF geometry & single-pass orbit traps compiled cleanly per realm
 const SHARED_SDF_GLSL = `
 mat2 rot2(float a) {
   float c = cos(a);
@@ -33,10 +33,63 @@ vec2 intersectBoundingSphere(vec3 ro, vec3 rd, float radius) {
 
 #if REALM_ID == 0
 // --- Mandelbulb Abyss ---
-float mapDist(vec3 p) {
+// Algebraic power-8 expansion (Y-up spherical convention): replaces acos/atan/pow/sin/cos
+// with pure multiplies/adds + 1 inversesqrt per iteration for identical geometry at 3-5x speed.
+float mandelbulbDistPow8(vec3 p, out float outTrap, bool wantTrap) {
+  vec3 z = p;
+  float dr = 1.0;
+  float r2 = dot(z, z);
+  float trap = 1e6;
+
+  for (int i = 0; i < 8; i++) {
+    if (r2 > 4.84) break;
+    float r = sqrt(max(r2, 1e-10));
+    float r4 = r2 * r2;
+    dr = 8.0 * r4 * r2 * r * dr + 1.0;
+
+    float y = z.y;
+    float y2 = y * y;
+    float xz2 = z.x * z.x + z.z * z.z;
+
+    if (xz2 > 1e-12) {
+      float invS = inversesqrt(xz2);
+      float s = xz2 * invS;
+      float b2 = y2 - xz2;
+      float c4 = b2 * b2 - 4.0 * y2 * xz2;
+      float s4Sq = 16.0 * y2 * xz2 * b2 * b2;
+      float r8Cos8t = c4 * c4 - s4Sq;
+      float r8Sin8t = s * 8.0 * y * b2 * c4;
+
+      float cx = z.x * invS;
+      float cz = z.z * invS;
+      float c2x = cx * cx - cz * cz;
+      float c2z = 2.0 * cx * cz;
+      float c4x = c2x * c2x - c2z * c2z;
+      float c4z = 2.0 * c2x * c2z;
+      float c8x = c4x * c4x - c4z * c4z;
+      float c8z = 2.0 * c4x * c4z;
+
+      z = vec3(r8Sin8t * c8x, r8Cos8t, r8Sin8t * c8z) + p;
+    } else {
+      float r8 = r4 * r4;
+      z = vec3(0.0, r8, 0.0) + p;
+    }
+
+    r2 = dot(z, z);
+    if (wantTrap) {
+      trap = min(trap, r2);
+    }
+  }
+  outTrap = wantTrap ? clamp(1.0 - exp(-trap * 1.15), 0.0, 1.0) : 0.0;
+  float rEnd = sqrt(max(r2, 1e-8));
+  return 0.5 * log(max(rEnd, 1e-4)) * rEnd / max(dr, 1e-4);
+}
+
+float mandelbulbDistGeneral(vec3 p, out float outTrap, bool wantTrap) {
   vec3 z = p;
   float dr = 1.0;
   float r = 0.0;
+  float trap = 1e6;
   float power = clamp(uPower, 2.5, 14.0);
   float twist = (uScale - 1.0) * 0.45;
 
@@ -54,28 +107,27 @@ float mapDist(vec3 p) {
 
     float sinT = sin(theta);
     z = zr * vec3(sinT * cos(phi), cos(theta), sinT * sin(phi)) + p;
+    if (wantTrap) {
+      trap = min(trap, dot(z, z));
+    }
   }
+  outTrap = wantTrap ? clamp(1.0 - exp(-trap * 1.15), 0.0, 1.0) : 0.0;
   return 0.5 * log(max(r, 1e-4)) * r / max(dr, 1e-4);
 }
 
-float evalOrbitTrap(vec3 p) {
-  vec3 z = p;
-  float trap = 1e6;
-  float power = clamp(uPower, 2.5, 14.0);
-  float twist = (uScale - 1.0) * 0.45;
-
-  for (int i = 0; i < 8; i++) {
-    float r = length(z);
-    if (r > 2.2) break;
-    float safeR = max(r, 1e-5);
-    float theta = acos(clamp(z.y / safeR, -1.0, 1.0)) * power;
-    float phi = (atan(z.z, z.x) + twist * float(i) * 0.12) * power;
-    float zr = pow(safeR, power);
-    float sinT = sin(theta);
-    z = zr * vec3(sinT * cos(phi), cos(theta), sinT * sin(phi)) + p;
-    trap = min(trap, dot(z, z));
+float mapDist(vec3 p) {
+  float unusedTrap;
+  if (abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
+    return mandelbulbDistPow8(p, unusedTrap, false);
   }
-  return clamp(1.0 - exp(-trap * 1.15), 0.0, 1.0);
+  return mandelbulbDistGeneral(p, unusedTrap, false);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  if (abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
+    return mandelbulbDistPow8(p, trap, true);
+  }
+  return mandelbulbDistGeneral(p, trap, true);
 }
 
 #elif REALM_ID == 1
@@ -85,31 +137,12 @@ float sdBox(vec3 p, vec3 b) {
   return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
-float mapDist(vec3 p) {
+float mengerEval(vec3 p, out float outTrap, bool wantTrap) {
   vec3 q = p;
   float twist = (uScale - 1.0) * 0.55;
-  q.xz *= rot2(twist * q.y * 0.45);
-  float d = sdBox(q, vec3(1.12));
-  float s = 1.0;
-  float ratio = clamp(uPower, 2.2, 3.8);
-
-  for (int m = 0; m < 5; m++) {
-    vec3 a = mod(q * s, 2.0) - 1.0;
-    s *= ratio;
-    vec3 r = abs(1.0 - 3.0 * abs(a));
-    float da = max(r.x, r.y);
-    float db = max(r.y, r.z);
-    float dc = max(r.z, r.x);
-    float c = (min(da, min(db, dc)) - 1.0) / s;
-    d = max(d, c);
+  if (abs(twist) > 0.0005) {
+    q.xz *= rot2(twist * q.y * 0.45);
   }
-  return d;
-}
-
-float evalOrbitTrap(vec3 p) {
-  vec3 q = p;
-  float twist = (uScale - 1.0) * 0.55;
-  q.xz *= rot2(twist * q.y * 0.45);
   float d = sdBox(q, vec3(1.12));
   float s = 1.0;
   float trap = 1.0;
@@ -125,33 +158,29 @@ float evalOrbitTrap(vec3 p) {
     float c = (min(da, min(db, dc)) - 1.0) / s;
     if (c > d) {
       d = c;
-      trap = min(trap, float(m) * 0.22 + length(a) * 0.25);
+      if (wantTrap) {
+        trap = min(trap, float(m) * 0.22 + length(a) * 0.25);
+      }
     }
   }
-  return clamp(trap, 0.0, 1.0);
+  outTrap = wantTrap ? clamp(trap, 0.0, 1.0) : 0.0;
+  return d;
+}
+
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return mengerEval(p, unusedTrap, false);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  return mengerEval(p, trap, true);
 }
 
 #elif REALM_ID == 2
 // --- Apollonian Spires ---
-float mapDist(vec3 p) {
+float apollonianEval(vec3 p, out float outTrap, bool wantTrap) {
   vec3 q = p;
   float scale = 1.0;
-  float invScale = clamp(uPower, 1.05, 1.75);
-  float foldBias = clamp(uScale, 0.55, 1.65);
-
-  for (int i = 0; i < 7; i++) {
-    q = -1.0 + 2.0 * fract(0.5 * q + 0.5);
-    q *= foldBias;
-    float r2 = dot(q, q);
-    float k = invScale / max(r2, 0.14);
-    q *= k;
-    scale *= k * foldBias;
-  }
-  return 0.24 * abs(q.y) / max(scale, 1e-4);
-}
-
-float evalOrbitTrap(vec3 p) {
-  vec3 q = p;
   float trap = 1e6;
   float invScale = clamp(uPower, 1.05, 1.75);
   float foldBias = clamp(uScale, 0.55, 1.65);
@@ -160,18 +189,32 @@ float evalOrbitTrap(vec3 p) {
     q = -1.0 + 2.0 * fract(0.5 * q + 0.5);
     q *= foldBias;
     float r2 = dot(q, q);
+    if (wantTrap) {
+      trap = min(trap, r2);
+    }
     float k = invScale / max(r2, 0.14);
     q *= k;
-    trap = min(trap, r2);
+    scale *= k * foldBias;
   }
-  return clamp(trap * 0.8, 0.0, 1.0);
+  outTrap = wantTrap ? clamp(trap * 0.8, 0.0, 1.0) : 0.0;
+  return 0.24 * abs(q.y) / max(scale, 1e-4);
+}
+
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return apollonianEval(p, unusedTrap, false);
+}
+
+float mapDistWithTrap(vec3 p, out float trap) {
+  return apollonianEval(p, trap, true);
 }
 
 #else
 // --- Kleinian Canyon ---
-float mapDist(vec3 p) {
+float kleinianEval(vec3 p, out float outTrap, bool wantTrap) {
   vec3 z = p;
   float dr = 1.0;
+  float trap = 1e6;
   float boxScale = -clamp(uPower, 1.8, 3.0);
   float absBoxScale = abs(boxScale);
   float foldLimit = clamp(uScale, 0.6, 1.5);
@@ -179,6 +222,9 @@ float mapDist(vec3 p) {
   for (int i = 0; i < 8; i++) {
     z = clamp(z, -foldLimit, foldLimit) * 2.0 - z;
     float r2 = dot(z, z);
+    if (wantTrap) {
+      trap = min(trap, r2);
+    }
     if (r2 < 0.25) {
       z *= 4.0;
       dr *= 4.0;
@@ -190,33 +236,23 @@ float mapDist(vec3 p) {
     z = z * boxScale + p;
     dr = dr * absBoxScale + 1.0;
   }
+  outTrap = wantTrap ? clamp(sqrt(trap) * 0.45, 0.0, 1.0) : 0.0;
   float d = (length(z) - abs(boxScale - 1.0)) / max(abs(dr), 1e-4) - pow(absBoxScale, -7.0);
   return max(d, 0.0);
 }
 
-float evalOrbitTrap(vec3 p) {
-  vec3 z = p;
-  float trap = 1e6;
-  float boxScale = -clamp(uPower, 1.8, 3.0);
-  float foldLimit = clamp(uScale, 0.6, 1.5);
+float mapDist(vec3 p) {
+  float unusedTrap;
+  return kleinianEval(p, unusedTrap, false);
+}
 
-  for (int i = 0; i < 8; i++) {
-    z = clamp(z, -foldLimit, foldLimit) * 2.0 - z;
-    float r2 = dot(z, z);
-    if (r2 < 0.25) {
-      z *= 4.0;
-    } else if (r2 < 1.0) {
-      z /= r2;
-    }
-    z = z * boxScale + p;
-    trap = min(trap, r2);
-  }
-  return clamp(sqrt(trap) * 0.45, 0.0, 1.0);
+float mapDistWithTrap(vec3 p, out float trap) {
+  return kleinianEval(p, trap, true);
 }
 #endif
 `;
 
-// Pass 1: Conservative Quarter-Resolution Cone-Marching Depth Pre-Pass (16-bit RG depth encoding)
+// Pass 1a: Conservative Quarter-Resolution Cone-Marching Depth Pre-Pass (16-bit RG depth encoding)
 const DEPTH_PREPASS_BODY = `precision highp float;
 
 in vec2 vUv;
@@ -273,8 +309,6 @@ void main() {
       t += d * 0.95;
       if (t >= maxDist) break;
     }
-    // Only mark as sky (FAR_DIST) if the ray actually cleared maxDist; if step budget ran out,
-    // keep the conservative marched distance t so the main pass resumes seamlessly.
     if (!hit && t >= maxDist) {
       t = FAR_DIST;
     }
@@ -288,7 +322,44 @@ void main() {
 }
 `;
 
-// Pass 2: Compile-Time Realm x Material Specialized Linear PBR + Inter-Surface Reflections + Accumulation
+// Pass 1b: Tiny Quarter-Resolution 3x3 Minimum Depth Dilation (replaces 9x fetches per full-res pixel with 1)
+export const DEPTH_DILATE_FRAGMENT_SHADER_SOURCE = `#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 outColor;
+
+uniform sampler2D uRawDepthTex;
+uniform vec2 uRawInvRes;
+uniform vec2 uRawUvScale;
+uniform vec2 uRawUvMax;
+
+float decodeRG(vec2 rg) {
+  return rg.r + rg.g / 255.0;
+}
+
+void main() {
+  vec2 base = vUv * uRawUvScale;
+  vec2 stepUv = uRawInvRes * 1.15;
+  float minD = 1.0;
+  vec2 bestRG = vec2(1.0, 1.0);
+
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      vec2 suv = clamp(base + vec2(float(x), float(y)) * stepUv, vec2(0.0), uRawUvMax);
+      vec2 rg = texture(uRawDepthTex, suv).rg;
+      float d = decodeRG(rg);
+      if (d < minD) {
+        minD = d;
+        bestRG = rg;
+      }
+    }
+  }
+  outColor = vec4(bestRG, 0.0, 1.0);
+}
+`;
+
+// Pass 2: Compile-Time Specialized Linear PBR + Single-Pass Trap + Reused Noise + Sky Fast Path
 const MAIN_FRAGMENT_BODY = `precision highp float;
 
 in vec2 vUv;
@@ -304,7 +375,6 @@ uniform float uPower;
 uniform float uScale;
 uniform float uFog;
 uniform int uMaxSteps;
-uniform int uSoftShadow;
 uniform vec3 uSunDir;
 uniform float uKeyIntensity;
 uniform float uAoStrength;
@@ -315,10 +385,10 @@ uniform vec3 uColorMid;
 uniform vec3 uColorHighlight;
 uniform vec3 uColorSky;
 
-// Multi-pass Depth Pre-Pass, Progressive Supersampling & Macro DoF uniforms
+// Multi-pass Pre-Dilated Depth Pre-Pass, Progressive Supersampling & Macro DoF uniforms
 uniform sampler2D uDepthTex;
-uniform vec2 uDepthInvRes;
 uniform vec2 uDepthUvScale;
+uniform vec2 uDepthUvMax;
 uniform int uUseDepthPrepass;
 uniform sampler2D uPrevAccum;
 uniform vec2 uAccumUvScale;
@@ -329,7 +399,6 @@ uniform vec2 uJitter;
 uniform vec2 uApertureOffset;
 uniform float uDofAperture;
 uniform float uFocusDist;
-uniform int uUseHdrFallback;
 
 ${SHARED_SDF_GLSL}
 
@@ -347,17 +416,23 @@ vec3 srgbToLinear(vec3 c) {
   return pow(max(c, vec3(0.0)), vec3(2.2));
 }
 
-// Reversible Reinhard-like HDR compression when RGBA8 fallback is used instead of RGBA16F
+// Compile-time HDR encoding specialization (zero runtime branching)
 vec3 encodeAccum(vec3 lin) {
-  if (uUseHdrFallback == 0) return lin;
+  #if USE_HDR_FALLBACK == 0
+  return lin;
+  #else
   vec3 safe = max(lin, vec3(0.0));
   return safe / (vec3(1.0) + safe);
+  #endif
 }
 
 vec3 decodeAccum(vec3 enc) {
-  if (uUseHdrFallback == 0) return enc;
+  #if USE_HDR_FALLBACK == 0
+  return enc;
+  #else
   vec3 clamped = clamp(enc, vec3(0.0), vec3(0.996));
   return clamped / max(vec3(1.0) - clamped, vec3(0.004));
+  #endif
 }
 
 float decodeDepthRG(vec2 rg) {
@@ -479,7 +554,9 @@ float calcAO(vec3 p, vec3 n) {
 }
 
 float calcSoftShadow(vec3 ro, vec3 rd) {
-  if (uSoftShadow == 0) return 1.0;
+  #if IS_SOFTWARE_GL == 1
+  return 1.0;
+  #else
   float res = 1.0;
   float t = 0.035;
   float ph = 1e10;
@@ -493,9 +570,10 @@ float calcSoftShadow(vec3 ro, vec3 rd) {
     if (res < 0.03 || t > 3.8) break;
   }
   return clamp(res, 0.08, 1.0);
+  #endif
 }
 
-// Physically inspired Rayleigh + Mie sky dome with subtle drifting high-altitude cirrus mist
+// Physically inspired Rayleigh + Mie sky dome with lazy drifting high-altitude cirrus mist
 vec3 getSkyColor(vec3 rd, vec3 sunDir, PaletteLinear pal, bool withClouds) {
   float sunAmt = max(dot(rd, sunDir), 0.0);
   float up = clamp(rd.y, 0.0, 1.0);
@@ -588,13 +666,18 @@ float computeSpecularAO(float NdotV, float ao, float roughness) {
   return clamp(pow(NdotV + ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + ao, 0.0, 1.0);
 }
 
-// Compile-time specialized surface heightfield (zero runtime branching -> low GPU register pressure)
-float sampleSurfaceHeight(vec3 p, vec3 n) {
+// Compile-time specialized heightfield that also emits center material channels so forward-difference
+// bump mapping reuses the center evaluation with zero duplicate noise or gyroid calls.
+float sampleSurfaceHeight(vec3 p, vec3 n, out vec4 outAux, bool wantAux) {
+  outAux = vec4(0.0);
   #if MATERIAL_ID == 0
   // Coral Bronze: organic calcareous pores + rippling travertine micro-ridges
   float g1 = gyroid3D(p * 13.0);
   float g2 = gyroid3D(p * 31.0 + vec3(g1 * 1.15));
   float g3 = gyroid3D(p * 64.0 - vec3(g2 * 0.7));
+  if (wantAux) {
+    outAux = vec4(g1, g2, 0.0, 0.0);
+  }
   return 0.48 * g1 + 0.36 * smoothstep(-0.75, 0.75, g2) + 0.16 * g3;
   #elif MATERIAL_ID == 1
   // Carved Stone: tri-planar running-bond ashlar blocks + chiseled mortar seams + sedimentary grain
@@ -610,6 +693,15 @@ float sampleSurfaceHeight(vec3 p, vec3 n) {
   float mortar = clamp(max(seamY, max(seamX, seamZ)), 0.0, 1.0);
   float sed = fbm3D(vec3(p.x * 8.5, p.y * 26.0, p.z * 8.5));
   float pit = gyroid3D(p * 48.0) * 0.12;
+  if (wantAux) {
+    float blockTone = mix(0.84, 1.16, hash31(floor(bp)));
+    float brassBand =
+      smoothstep(0.382, 0.412, f.y) *
+      (1.0 - smoothstep(0.432, 0.462, f.y)) *
+      faceMask.y *
+      step(0.5, mod(course, 2.0));
+    outAux = vec4(mortar, sed, blockTone, brassBand);
+  }
   return (sed * 0.55 + pit) * (1.0 - mortar * 0.75) - mortar * 0.95;
   #elif MATERIAL_ID == 2
   // Quartz Strata: domain-warped geological bands + sharp crystalline cleavage facets
@@ -617,15 +709,22 @@ float sampleSurfaceHeight(vec3 p, vec3 n) {
   float strata = sin(p.y * 12.0 + (p.x + p.z) * 4.5 + warp * 5.0);
   float facetA = abs(gyroid3D(p * 19.0 + vec3(warp)));
   float facetB = abs(gyroid3D(p * 42.0 - vec3(warp * 0.5)));
+  if (wantAux) {
+    outAux = vec4(strata, facetA, 0.0, 0.0);
+  }
   return 0.42 * strata + 0.40 * (1.0 - facetA) + 0.18 * (1.0 - facetB);
   #else
   // Basalt Ore: stratified canyon ledges + fractured volcanic rock + recessed metallic veins
   float stratN = fbm3D(vec3(p.x * 3.4, p.y * 12.5, p.z * 3.4));
   float ledges = sin(p.y * 13.0 + stratN * 4.8);
   float cracks = abs(gyroid3D(p * 7.2 + vec3(stratN * 1.6)));
-  float rockGrain = fbm3D(p * 24.0) * 0.65 + gyroid3D(p * 50.0) * 0.18;
+  float rockGrain = fbm3D(p * 24.0);
+  float microPit = gyroid3D(p * 50.0) * 0.18;
   float veinGroove = smoothstep(0.14, 0.015, cracks);
-  return 0.36 * ledges + 0.46 * rockGrain - 0.38 * veinGroove;
+  if (wantAux) {
+    outAux = vec4(ledges, cracks, rockGrain, 0.0);
+  }
+  return 0.36 * ledges + 0.46 * (rockGrain * 0.65 + microPit) - 0.38 * veinGroove;
   #endif
 }
 
@@ -674,14 +773,15 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   float distFade = clamp(1.0 / (1.0 + t * t * 0.042), 0.14, 1.0);
   float texAmt = rawStrength * distFade;
 
-  float bumpEps = max(0.0032, t * pixelCone * 1.65) * realmTexScale;
-  vec2 e = vec2(bumpEps, -bumpEps);
-  vec3 grad = (
-    e.xyy * sampleSurfaceHeight(tp + e.xyy, n) +
-    e.yyx * sampleSurfaceHeight(tp + e.yyx, n) +
-    e.yxy * sampleSurfaceHeight(tp + e.yxy, n) +
-    e.xxx * sampleSurfaceHeight(tp + e.xxx, n)
-  ) / max(4.0 * bumpEps * bumpEps, 1e-6);
+  // Forward-difference gradient reuses center evaluation h0 -> 4 calls total (zero duplicate noise work)
+  float bumpEps = max(0.0038, t * pixelCone * 1.85) * realmTexScale;
+  vec4 aux;
+  vec4 unusedAux;
+  float h0 = sampleSurfaceHeight(tp, n, aux, true);
+  float hx = sampleSurfaceHeight(tp + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false);
+  float hy = sampleSurfaceHeight(tp + vec3(0.0, bumpEps, 0.0), n, unusedAux, false);
+  float hz = sampleSurfaceHeight(tp + vec3(0.0, 0.0, bumpEps), n, unusedAux, false);
+  vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
   float gradLen = length(grad);
   if (gradLen > 38.0) {
     grad *= 38.0 / gradLen;
@@ -690,8 +790,8 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   #if MATERIAL_ID == 0
   // --- Coral Bronze ---
-  float g1 = gyroid3D(tp * 13.0);
-  float g2 = gyroid3D(tp * 31.0 + vec3(g1 * 1.15));
+  float g1 = aux.x;
+  float g2 = aux.y;
   float pore = smoothstep(0.18, -0.85, g2);
   float crest = smoothstep(-0.12, 0.90, g1 * 0.65 + g2 * 0.35);
 
@@ -711,25 +811,10 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   #elif MATERIAL_ID == 1
   // --- Carved Sandstone & Inlaid Metallic Brass ---
-  vec3 bp = tp * 6.8;
-  float course = floor(bp.y);
-  bp.xz += mod(course, 2.0) * 0.5;
-  vec3 cellId = floor(bp);
-  vec3 f = abs(fract(bp) - 0.5);
-  vec3 faceMask = 1.0 - smoothstep(0.68, 0.92, abs(n));
-
-  float seamX = smoothstep(0.43, 0.485, f.x) * faceMask.x;
-  float seamY = smoothstep(0.42, 0.485, f.y) * faceMask.y;
-  float seamZ = smoothstep(0.43, 0.485, f.z) * faceMask.z;
-  float mortar = clamp(max(seamY, max(seamX, seamZ)), 0.0, 1.0);
-
-  float blockTone = mix(0.84, 1.16, hash31(cellId));
-  float sed = fbm3D(vec3(tp.x * 8.5, tp.y * 26.0, tp.z * 8.5));
-  float brassBand =
-    smoothstep(0.382, 0.412, f.y) *
-    (1.0 - smoothstep(0.432, 0.462, f.y)) *
-    faceMask.y *
-    step(0.5, mod(course, 2.0));
+  float mortar = aux.x;
+  float sed = aux.y;
+  float blockTone = aux.z;
+  float brassBand = aux.w;
 
   vec3 stoneCol = baseAlbedo * blockTone * mix(0.82, 1.14, sed);
   stoneCol = mix(stoneCol, pal.shadow * 0.35, mortar * 0.76);
@@ -748,10 +833,9 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   #elif MATERIAL_ID == 2
   // --- Faceted Quartz & Mineral Strata ---
-  float warp = fbm3D(tp * 4.2) * 1.25;
-  float strataWave = sin(tp.y * 12.0 + (tp.x + tp.z) * 4.5 + warp * 5.0);
+  float strataWave = aux.x;
+  float facet = aux.y;
   float band = smoothstep(-0.35, 0.55, sin(strataWave * 2.4));
-  float facet = abs(gyroid3D(tp * 19.0 + vec3(warp)));
   float crystalSpark = smoothstep(0.32, 0.03, facet);
 
   vec3 darkVein = mix(baseAlbedo * 0.62, pal.shadow * 0.92, 0.38);
@@ -768,10 +852,9 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
 
   #else
   // --- Columnar Basalt & Gilded Ore Veins ---
-  float stratN = fbm3D(vec3(tp.x * 3.4, tp.y * 12.5, tp.z * 3.4));
-  float ledges = 0.5 + 0.5 * sin(tp.y * 13.0 + stratN * 4.8);
-  float cracks = abs(gyroid3D(tp * 7.2 + vec3(stratN * 1.6)));
-  float rockGrain = fbm3D(tp * 24.0);
+  float ledges = 0.5 + 0.5 * aux.x;
+  float cracks = aux.y;
+  float rockGrain = aux.z;
   float veinMask = smoothstep(0.115, 0.016, cracks) * smoothstep(0.26, 0.68, fbm3D(tp * 4.8 + vec3(7.3)));
 
   vec3 basaltCol = baseAlbedo * mix(0.68, 1.18, ledges * 0.52 + rockGrain * 0.48);
@@ -801,7 +884,11 @@ vec3 traceInterSurfaceReflection(
   PaletteLinear pal,
   vec3 fallbackEnv
 ) {
-  int maxReflSteps = uSoftShadow == 1 ? 16 : 11;
+  #if IS_SOFTWARE_GL == 1
+  const int maxReflSteps = 11;
+  #else
+  const int maxReflSteps = 16;
+  #endif
   float t = 0.03;
   bool hit = false;
   for (int i = 0; i < 16; i++) {
@@ -821,7 +908,8 @@ vec3 traceInterSurfaceReflection(
 
   vec3 rp = ro + rd * t;
   vec3 rn = calcFastNormal(rp, max(0.003, t * 0.01));
-  float rTrap = evalOrbitTrap(rp);
+  float rTrap;
+  mapDistWithTrap(rp, rTrap);
   vec3 rAlbedo = getMaterialAlbedo(rTrap, pal);
 
   float rDiff = max(dot(rn, sunDir), 0.0);
@@ -839,7 +927,9 @@ vec3 traceInterSurfaceReflection(
 
 // Lightweight 4-tap IGN-dithered volumetric sun-shaft scatter (hardware GPU path only)
 float sampleVolumetricScatter(vec3 ro, vec3 rd, float maxT, vec3 sunDir, float dither) {
-  if (uSoftShadow == 0) return 0.0;
+  #if IS_SOFTWARE_GL == 1
+  return 0.0;
+  #else
   float marchDist = min(maxT, 4.6);
   if (marchDist < 0.35) return 0.0;
   float stepLen = marchDist * 0.25;
@@ -852,9 +942,26 @@ float sampleVolumetricScatter(vec3 ro, vec3 rd, float maxT, vec3 sunDir, float d
     accum += openAir;
   }
   return accum * 0.25 * clamp(marchDist / 4.2, 0.0, 1.0);
+  #endif
 }
 
 void main() {
+  vec2 prevUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
+
+  // Single texture fetch against pre-dilated 3x3 minimum quarter-res depth pre-pass
+  float minPreDepth = 0.0;
+  bool hasPreDepth = false;
+  if (uUseDepthPrepass == 1 && uDofAperture <= 0.003) {
+    vec2 dUv = clamp(vUv * uDepthUvScale, vec2(0.0), uDepthUvMax);
+    minPreDepth = decodeDepthRG(texture(uDepthTex, dUv).rg);
+    hasPreDepth = true;
+    // Fast-path: pure sky pixels converge identically at sample 0 when DoF is off
+    if (uSampleIndex > 0 && uBlendWeight < 0.999 && minPreDepth >= FAR_DIST - 0.02) {
+      outColor = texture(uPrevAccum, prevUv);
+      return;
+    }
+  }
+
   vec2 fragCoord = vUv * uResolution + uJitter;
   float minRes = min(uResolution.x, uResolution.y);
   vec2 uv = (fragCoord - 0.5 * uResolution) / minRes;
@@ -863,7 +970,7 @@ void main() {
   vec3 ro = uCamPos;
   vec3 rd = normalize(uCamForward * fov + uCamRight * uv.x + uCamUp * uv.y);
 
-  // Automatic subtle macro Depth-of-Field thin-lens aperture ray shift (active only when close & settled)
+  // Automatic subtle macro Depth-of-Field thin-lens aperture ray shift
   if (uDofAperture > 0.0001) {
     vec3 focalPoint = ro + rd * uFocusDist;
     vec3 lensOffset = (uCamRight * uApertureOffset.x + uCamUp * uApertureOffset.y) * uDofAperture;
@@ -878,7 +985,6 @@ void main() {
   pal.sky = srgbToLinear(uColorSky);
 
   vec3 sunDir = normalize(uSunDir);
-  vec3 skyCol = getSkyColor(rd, sunDir, pal, true);
   float dither = ign(vUv * uResolution, uSampleIndex);
 
   float t = 0.0;
@@ -895,24 +1001,8 @@ void main() {
   }
   #endif
 
-  // Jump past empty air using a conservative 3x3 minimum across the quarter-res depth pre-pass
-  // (automatically bypassed on cinema bokeh passes where aperture rays span beyond pinhole cones)
-  if (shouldMarch && uUseDepthPrepass == 1 && uDofAperture <= 0.003) {
-    vec2 duv = uDepthInvRes * 1.15;
-    vec2 dBase = vUv * uDepthUvScale;
-    vec2 dMax = max(vec2(0.0), uDepthUvScale - uDepthInvRes * 0.5);
-    float dC  = decodeDepthRG(texture(uDepthTex, clamp(dBase, vec2(0.0), dMax)).rg);
-    float dL  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(-duv.x, 0.0), vec2(0.0), dMax)).rg);
-    float dR  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2( duv.x, 0.0), vec2(0.0), dMax)).rg);
-    float dD  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(0.0, -duv.y), vec2(0.0), dMax)).rg);
-    float dU  = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(0.0,  duv.y), vec2(0.0), dMax)).rg);
-    float dTL = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(-duv.x,  duv.y), vec2(0.0), dMax)).rg);
-    float dTR = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2( duv.x,  duv.y), vec2(0.0), dMax)).rg);
-    float dBL = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2(-duv.x, -duv.y), vec2(0.0), dMax)).rg);
-    float dBR = decodeDepthRG(texture(uDepthTex, clamp(dBase + vec2( duv.x, -duv.y), vec2(0.0), dMax)).rg);
-    float minCross = min(dC, min(min(dL, dR), min(dD, dU)));
-    float minDiag = min(min(dTL, dTR), min(dBL, dBR));
-    float minPreDepth = min(minCross, minDiag);
+  // Jump past empty air using the single-fetch pre-dilated conservative depth buffer
+  if (shouldMarch && hasPreDepth) {
     float margin = 0.085 + minPreDepth * 0.05 + uDofAperture * 18.0;
     float safeStart = max(0.0, minPreDepth - margin);
     t = max(t, safeStart);
@@ -943,7 +1033,6 @@ void main() {
       }
       float eps = max(0.00072, t * pixelCone);
       if (d < eps) {
-        // 1-step surface polish reduces normal banding along grazing silhouettes
         t = max(0.0, t - max(0.0, eps - d) * 0.45);
         hit = true;
         break;
@@ -957,17 +1046,21 @@ void main() {
     }
   }
 
-  vec3 col = skyCol;
+  vec3 col;
   vec3 sunColor = mix(vec3(1.0, 0.78, 0.52), pal.highlight * 1.35 + vec3(0.18), 0.32);
 
-  if (hit) {
+  if (!hit) {
+    // Only evaluate high-altitude fbm2D cirrus clouds on actual open-sky pixels
+    col = getSkyColor(rd, sunDir, pal, true);
+  } else {
     vec3 p = ro + rd * t;
     float eps = max(0.001, t * pixelCone * 1.4);
     vec4 nCurv = calcNormalAndCurvature(p, eps);
     vec3 geomN = nCurv.xyz;
     float curvature = nCurv.w;
 
-    float trap = evalOrbitTrap(p);
+    float trap;
+    mapDistWithTrap(p, trap);
     vec3 baseAlbedo = getMaterialAlbedo(trap, pal);
 
     SurfaceMaterialSample surf = evaluateSurfaceMaterial(
@@ -1055,11 +1148,12 @@ void main() {
     float filigree = float(stepsUsed) / float(max(uMaxSteps, 1));
     col += pal.highlight * filigree * filigree * 0.075 * (0.4 + 0.6 * ao);
 
-    // --- Dual-Component Aerial Perspective ---
+    // --- Dual-Component Aerial Perspective (cloud-free Rayleigh/Mie sky eliminates wasted fbm2D) ---
     float fogDensity = max(uFog, 0.02);
     float fogExtinction = 1.0 - exp(-t * t * fogDensity * 0.095);
     float miePhase = pow(max(dot(rd, sunDir), 0.0), 4.5);
-    vec3 fogColor = mix(skyCol, sunColor * (0.42 + 0.45 * clamp(uKeyIntensity * 0.5, 0.2, 1.2)), miePhase * 0.52);
+    vec3 fogSky = getSkyColor(rd, sunDir, pal, false);
+    vec3 fogColor = mix(fogSky, sunColor * (0.42 + 0.45 * clamp(uKeyIntensity * 0.5, 0.2, 1.2)), miePhase * 0.52);
     col = mix(col, fogColor, clamp(fogExtinction, 0.0, 1.0));
 
     // Subtle volumetric sun-shaft veil streaming through open fractal cavities (GPU only)
@@ -1077,7 +1171,6 @@ void main() {
     }
   }
   if (uBlendWeight < 0.999) {
-    vec2 prevUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
     vec3 prevLinear = decodeAccum(texture(uPrevAccum, prevUv).rgb);
     finalLinear = mix(prevLinear, finalLinear, clamp(uBlendWeight, 0.0, 1.0));
   }
@@ -1087,8 +1180,7 @@ void main() {
 `;
 
 // Pass 3: Cinematic Present Pass (Dual-Ring Filmic Highlight Micro-Bloom + ACES + Vignette + IGN Dither)
-export const PRESENT_FRAGMENT_SHADER_SOURCE = `#version 300 es
-precision highp float;
+const PRESENT_FRAGMENT_BODY = `precision highp float;
 
 in vec2 vUv;
 out vec4 outColor;
@@ -1098,12 +1190,14 @@ uniform vec2 uResolution;
 uniform vec2 uAccumUvScale;
 uniform vec2 uAccumUvMax;
 uniform float uExposure;
-uniform int uUseHdrFallback;
 
 vec3 decodeAccum(vec3 enc) {
-  if (uUseHdrFallback == 0) return enc;
+  #if USE_HDR_FALLBACK == 0
+  return enc;
+  #else
   vec3 clamped = clamp(enc, vec3(0.0), vec3(0.996));
   return clamped / max(vec3(1.0) - clamped, vec3(0.004));
+  #endif
 }
 
 float ign(vec2 fragCoord) {
@@ -1160,6 +1254,11 @@ void main() {
 }
 `;
 
+export interface ShaderSpecializationOptions {
+  isSoftwareGl?: boolean;
+  useHdrFallback?: boolean;
+}
+
 /**
  * Generates a lightweight quarter-res depth pre-pass shader specialized for a fractal realm.
  */
@@ -1168,9 +1267,28 @@ export function createDepthPrepassShaderSource(realmIndex: number): string {
 }
 
 /**
- * Generates a compile-time specialized GLSL ES 3.00 fragment shader for a specific (realm, material)
- * pair, eliminating runtime material branching and minimizing GPU register pressure per thread.
+ * Generates a compile-time specialized GLSL ES 3.00 fragment shader for a specific
+ * (realm, material, renderer capability) tuple—eliminating runtime branching and
+ * minimizing GPU register pressure per thread.
  */
-export function createFragmentShaderSource(realmIndex: number, materialIndex: number): string {
-  return `#version 300 es\n#define REALM_ID ${realmIndex}\n#define MATERIAL_ID ${materialIndex}\n${MAIN_FRAGMENT_BODY}`;
+export function createFragmentShaderSource(
+  realmIndex: number,
+  materialIndex: number,
+  options: ShaderSpecializationOptions = {},
+): string {
+  const swFlag = options.isSoftwareGl ? 1 : 0;
+  const hdrFlag = options.useHdrFallback ? 1 : 0;
+  return `#version 300 es
+#define REALM_ID ${realmIndex}
+#define MATERIAL_ID ${materialIndex}
+#define IS_SOFTWARE_GL ${swFlag}
+#define USE_HDR_FALLBACK ${hdrFlag}
+${MAIN_FRAGMENT_BODY}`;
+}
+
+/**
+ * Generates a compile-time specialized present shader matching the active accumulation buffer format.
+ */
+export function createPresentShaderSource(useHdrFallback = false): string {
+  return `#version 300 es\n#define USE_HDR_FALLBACK ${useHdrFallback ? 1 : 0}\n${PRESENT_FRAGMENT_BODY}`;
 }

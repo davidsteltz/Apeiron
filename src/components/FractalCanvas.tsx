@@ -42,7 +42,8 @@ import {getRealmById, type FractalParams, type RealmId, type Vec3} from '../frac
 import {
   createDepthPrepassShaderSource,
   createFragmentShaderSource,
-  PRESENT_FRAGMENT_SHADER_SOURCE,
+  createPresentShaderSource,
+  DEPTH_DILATE_FRAGMENT_SHADER_SOURCE,
   VERTEX_SHADER_SOURCE,
 } from '../fractal/shaders';
 import {
@@ -129,6 +130,14 @@ interface CompiledDepthProgram {
   locMaxSteps: WebGLUniformLocation | null;
 }
 
+interface CompiledDepthDilateProgram {
+  program: WebGLProgram;
+  locRawDepthTex: WebGLUniformLocation | null;
+  locRawInvRes: WebGLUniformLocation | null;
+  locRawUvScale: WebGLUniformLocation | null;
+  locRawUvMax: WebGLUniformLocation | null;
+}
+
 interface CompiledMainProgram {
   program: WebGLProgram;
   locResolution: WebGLUniformLocation | null;
@@ -141,7 +150,6 @@ interface CompiledMainProgram {
   locScale: WebGLUniformLocation | null;
   locFog: WebGLUniformLocation | null;
   locMaxSteps: WebGLUniformLocation | null;
-  locSoftShadow: WebGLUniformLocation | null;
   locSunDir: WebGLUniformLocation | null;
   locKeyIntensity: WebGLUniformLocation | null;
   locAoStrength: WebGLUniformLocation | null;
@@ -152,8 +160,8 @@ interface CompiledMainProgram {
   locColorHighlight: WebGLUniformLocation | null;
   locColorSky: WebGLUniformLocation | null;
   locDepthTex: WebGLUniformLocation | null;
-  locDepthInvRes: WebGLUniformLocation | null;
   locDepthUvScale: WebGLUniformLocation | null;
+  locDepthUvMax: WebGLUniformLocation | null;
   locUseDepthPrepass: WebGLUniformLocation | null;
   locPrevAccum: WebGLUniformLocation | null;
   locAccumUvScale: WebGLUniformLocation | null;
@@ -164,7 +172,8 @@ interface CompiledMainProgram {
   locApertureOffset: WebGLUniformLocation | null;
   locDofAperture: WebGLUniformLocation | null;
   locFocusDist: WebGLUniformLocation | null;
-  locUseHdrFallback: WebGLUniformLocation | null;
+  lastStaticSig: string;
+  samplersBound: boolean;
 }
 
 interface CompiledPresentProgram {
@@ -174,7 +183,6 @@ interface CompiledPresentProgram {
   locAccumUvScale: WebGLUniformLocation | null;
   locAccumUvMax: WebGLUniformLocation | null;
   locExposure: WebGLUniformLocation | null;
-  locUseHdrFallback: WebGLUniformLocation | null;
 }
 
 interface RenderTarget {
@@ -252,16 +260,33 @@ function buildDepthProgram(
   };
 }
 
+function buildDepthDilateProgram(
+  gl: WebGL2RenderingContext,
+  vertexShader: WebGLShader,
+): CompiledDepthDilateProgram | null {
+  const program = linkProgram(gl, vertexShader, DEPTH_DILATE_FRAGMENT_SHADER_SOURCE);
+  if (!program) return null;
+  return {
+    program,
+    locRawDepthTex: gl.getUniformLocation(program, 'uRawDepthTex'),
+    locRawInvRes: gl.getUniformLocation(program, 'uRawInvRes'),
+    locRawUvScale: gl.getUniformLocation(program, 'uRawUvScale'),
+    locRawUvMax: gl.getUniformLocation(program, 'uRawUvMax'),
+  };
+}
+
 function buildMainProgram(
   gl: WebGL2RenderingContext,
   vertexShader: WebGLShader,
   realmIndex: number,
   materialIndex: number,
+  isSoftwareGl: boolean,
+  useHdrFallback: boolean,
 ): CompiledMainProgram | null {
   const program = linkProgram(
     gl,
     vertexShader,
-    createFragmentShaderSource(realmIndex, materialIndex),
+    createFragmentShaderSource(realmIndex, materialIndex, {isSoftwareGl, useHdrFallback}),
   );
   if (!program) return null;
   return {
@@ -276,7 +301,6 @@ function buildMainProgram(
     locScale: gl.getUniformLocation(program, 'uScale'),
     locFog: gl.getUniformLocation(program, 'uFog'),
     locMaxSteps: gl.getUniformLocation(program, 'uMaxSteps'),
-    locSoftShadow: gl.getUniformLocation(program, 'uSoftShadow'),
     locSunDir: gl.getUniformLocation(program, 'uSunDir'),
     locKeyIntensity: gl.getUniformLocation(program, 'uKeyIntensity'),
     locAoStrength: gl.getUniformLocation(program, 'uAoStrength'),
@@ -287,8 +311,8 @@ function buildMainProgram(
     locColorHighlight: gl.getUniformLocation(program, 'uColorHighlight'),
     locColorSky: gl.getUniformLocation(program, 'uColorSky'),
     locDepthTex: gl.getUniformLocation(program, 'uDepthTex'),
-    locDepthInvRes: gl.getUniformLocation(program, 'uDepthInvRes'),
     locDepthUvScale: gl.getUniformLocation(program, 'uDepthUvScale'),
+    locDepthUvMax: gl.getUniformLocation(program, 'uDepthUvMax'),
     locUseDepthPrepass: gl.getUniformLocation(program, 'uUseDepthPrepass'),
     locPrevAccum: gl.getUniformLocation(program, 'uPrevAccum'),
     locAccumUvScale: gl.getUniformLocation(program, 'uAccumUvScale'),
@@ -299,15 +323,17 @@ function buildMainProgram(
     locApertureOffset: gl.getUniformLocation(program, 'uApertureOffset'),
     locDofAperture: gl.getUniformLocation(program, 'uDofAperture'),
     locFocusDist: gl.getUniformLocation(program, 'uFocusDist'),
-    locUseHdrFallback: gl.getUniformLocation(program, 'uUseHdrFallback'),
+    lastStaticSig: '',
+    samplersBound: false,
   };
 }
 
 function buildPresentProgram(
   gl: WebGL2RenderingContext,
   vertexShader: WebGLShader,
+  useHdrFallback: boolean,
 ): CompiledPresentProgram | null {
-  const program = linkProgram(gl, vertexShader, PRESENT_FRAGMENT_SHADER_SOURCE);
+  const program = linkProgram(gl, vertexShader, createPresentShaderSource(useHdrFallback));
   if (!program) return null;
   return {
     program,
@@ -316,7 +342,6 @@ function buildPresentProgram(
     locAccumUvScale: gl.getUniformLocation(program, 'uAccumUvScale'),
     locAccumUvMax: gl.getUniformLocation(program, 'uAccumUvMax'),
     locExposure: gl.getUniformLocation(program, 'uExposure'),
-    locUseHdrFallback: gl.getUniformLocation(program, 'uUseHdrFallback'),
   };
 }
 
@@ -556,10 +581,12 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       gl.getExtension('EXT_color_buffer_float');
       gl.getExtension('EXT_color_buffer_half_float');
 
-      // Lazily compile and cache specialized shaders per realm (depth) and per (realm, material) (main)
+      // Lazily compile and cache specialized shaders per realm (depth) and per (realm, material, hdrMode) (main)
       const depthProgramCache = new Map<number, CompiledDepthProgram>();
       const mainProgramCache = new Map<number, CompiledMainProgram>();
-      const presentProgram = buildPresentProgram(gl, sharedVs);
+      const depthDilateProgram = buildDepthDilateProgram(gl, sharedVs);
+      let presentProgram: CompiledPresentProgram | null = null;
+      let presentProgramHdrFallback = false;
 
       const getDepthProgram = (realmIndex: number): CompiledDepthProgram | null => {
         const cached = depthProgramCache.get(realmIndex);
@@ -572,27 +599,34 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       const getMainProgram = (
         realmIndex: number,
         materialIndex: number,
+        hdrFallback: boolean,
       ): CompiledMainProgram | null => {
-        const key = realmIndex * 8 + materialIndex;
+        const key = (realmIndex * 8 + materialIndex) * 2 + (hdrFallback ? 1 : 0);
         const cached = mainProgramCache.get(key);
         if (cached) return cached;
-        const compiled = buildMainProgram(gl, sharedVs, realmIndex, materialIndex);
+        const compiled = buildMainProgram(
+          gl,
+          sharedVs,
+          realmIndex,
+          materialIndex,
+          isSoftwareGl,
+          hdrFallback,
+        );
         if (compiled) mainProgramCache.set(key, compiled);
         return compiled;
       };
 
-      const initRealm = getRealmById(propsRef.current.realmId);
-      const initMaterial = resolveMaterialShaderIndex(
-        propsRef.current.environment.materialId,
-        propsRef.current.realmId,
-      );
-      const initialCompiled = getMainProgram(initRealm.shaderIndex, initMaterial);
-      const initialDepth = getDepthProgram(initRealm.shaderIndex);
-      if (!initialCompiled || !initialDepth || !presentProgram) {
-        gl.deleteShader(sharedVs);
-        setWebglUnavailable(true);
-        return;
-      }
+      const getPresentProgram = (hdrFallback: boolean): CompiledPresentProgram | null => {
+        if (presentProgram && presentProgramHdrFallback === hdrFallback) {
+          return presentProgram;
+        }
+        if (presentProgram) {
+          gl.deleteProgram(presentProgram.program);
+        }
+        presentProgram = buildPresentProgram(gl, sharedVs, hdrFallback);
+        presentProgramHdrFallback = hdrFallback;
+        return presentProgram;
+      };
 
       const vao = gl.createVertexArray();
       gl.bindVertexArray(vao);
@@ -601,15 +635,24 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       let lastSceneSignature = '';
       let completedSamples = 0;
       let accumReadIdx = 0;
-      let useHdrFallback = 0;
-      let depthTarget: RenderTarget | null = null;
+      let useHdrFallback = false;
+      let rawDepthTarget: RenderTarget | null = null;
+      let dilatedDepthTarget: RenderTarget | null = null;
       let accumTargets: [RenderTarget | null, RenderTarget | null] = [null, null];
 
+      const invalidateProgramUniformCache = () => {
+        for (const cached of mainProgramCache.values()) {
+          cached.lastStaticSig = '';
+        }
+      };
+
       const disposeTargets = () => {
-        destroyRenderTarget(gl, depthTarget);
+        destroyRenderTarget(gl, rawDepthTarget);
+        destroyRenderTarget(gl, dilatedDepthTarget);
         destroyRenderTarget(gl, accumTargets[0]);
         destroyRenderTarget(gl, accumTargets[1]);
-        depthTarget = null;
+        rawDepthTarget = null;
+        dilatedDepthTarget = null;
         accumTargets = [null, null];
       };
 
@@ -617,7 +660,15 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         disposeTargets();
         const depthW = Math.max(80, Math.floor(w / 4));
         const depthH = Math.max(45, Math.floor(h / 4));
-        depthTarget = createRenderTarget(
+        rawDepthTarget = createRenderTarget(
+          gl,
+          depthW,
+          depthH,
+          gl.RGBA8,
+          gl.UNSIGNED_BYTE,
+          gl.NEAREST,
+        );
+        dilatedDepthTarget = createRenderTarget(
           gl,
           depthW,
           depthH,
@@ -630,19 +681,20 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         let a0 = createRenderTarget(gl, w, h, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR);
         let a1 = a0 ? createRenderTarget(gl, w, h, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR) : null;
         if (a0 && a1) {
-          useHdrFallback = 0;
+          useHdrFallback = false;
           accumTargets = [a0, a1];
         } else {
           destroyRenderTarget(gl, a0);
           destroyRenderTarget(gl, a1);
           a0 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
           a1 = createRenderTarget(gl, w, h, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR);
-          useHdrFallback = 1;
+          useHdrFallback = true;
           accumTargets = [a0, a1];
         }
         accumReadIdx = 0;
         completedSamples = 0;
         lastSceneSignature = '';
+        invalidateProgramUniformCache();
       };
 
       const handleContextLost = (e: Event) => {
@@ -653,6 +705,10 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         contextLost = false;
         completedSamples = 0;
         lastSceneSignature = '';
+        for (const cached of mainProgramCache.values()) {
+          cached.lastStaticSig = '';
+          cached.samplersBound = false;
+        }
       };
       canvas.addEventListener('webglcontextlost', handleContextLost);
       canvas.addEventListener('webglcontextrestored', handleContextRestored);
@@ -680,7 +736,29 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         }
       };
 
+      // Allocate targets first so HDR capability is known before compiling specialized shaders
       syncFullCanvasSize();
+
+      const initRealm = getRealmById(propsRef.current.realmId);
+      const initMaterial = resolveMaterialShaderIndex(
+        propsRef.current.environment.materialId,
+        propsRef.current.realmId,
+      );
+      const initialCompiled = getMainProgram(initRealm.shaderIndex, initMaterial, useHdrFallback);
+      const initialDepth = getDepthProgram(initRealm.shaderIndex);
+      const initialPresent = getPresentProgram(useHdrFallback);
+      if (!initialCompiled || !initialDepth || !depthDilateProgram || !initialPresent) {
+        disposeTargets();
+        gl.deleteVertexArray(vao);
+        for (const cached of depthProgramCache.values()) gl.deleteProgram(cached.program);
+        for (const cached of mainProgramCache.values()) gl.deleteProgram(cached.program);
+        if (depthDilateProgram) gl.deleteProgram(depthDilateProgram.program);
+        if (initialPresent) gl.deleteProgram(initialPresent.program);
+        gl.deleteShader(sharedVs);
+        setWebglUnavailable(true);
+        return;
+      }
+
       const resizeObserver = new ResizeObserver(() => {
         syncFullCanvasSize();
       });
@@ -905,7 +983,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
       const presentAccumToScreen = (exposure: number, renderW: number, renderH: number) => {
         const readTarget = accumTargets[accumReadIdx];
-        if (!readTarget) return;
+        const activePresent = getPresentProgram(useHdrFallback);
+        if (!readTarget || !activePresent) return;
         const uvScaleX = renderW / readTarget.width;
         const uvScaleY = renderH / readTarget.height;
         const uvMaxX = Math.max(0, (renderW - 0.5) / readTarget.width);
@@ -915,16 +994,15 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         gl.bindTexture(gl.TEXTURE_2D, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, canvas.width, canvas.height);
-        gl.useProgram(presentProgram.program);
+        gl.useProgram(activePresent.program);
         gl.bindVertexArray(vao);
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, readTarget.tex);
-        gl.uniform1i(presentProgram.locAccumTex, 0);
-        gl.uniform2f(presentProgram.locResolution, readTarget.width, readTarget.height);
-        gl.uniform2f(presentProgram.locAccumUvScale, uvScaleX, uvScaleY);
-        gl.uniform2f(presentProgram.locAccumUvMax, uvMaxX, uvMaxY);
-        gl.uniform1f(presentProgram.locExposure, exposure);
-        gl.uniform1i(presentProgram.locUseHdrFallback, useHdrFallback);
+        gl.uniform1i(activePresent.locAccumTex, 0);
+        gl.uniform2f(activePresent.locResolution, readTarget.width, readTarget.height);
+        gl.uniform2f(activePresent.locAccumUvScale, uvScaleX, uvScaleY);
+        gl.uniform2f(activePresent.locAccumUvMax, uvMaxX, uvMaxY);
+        gl.uniform1f(activePresent.locExposure, exposure);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         gl.bindTexture(gl.TEXTURE_2D, null);
       };
@@ -1044,30 +1122,34 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           return false;
         }
 
-        const compiled = getMainProgram(realm.shaderIndex, materialIndex);
+        const compiled = getMainProgram(realm.shaderIndex, materialIndex, useHdrFallback);
         if (!compiled) return false;
 
-        const basis = getCameraBasis(cam.yaw, cam.pitch, cam.roll);
-        const sunDir = sunAnglesToDirection(renderSunAzimuth, renderSunElevation);
-        const cShadow = hexToRgb01(activeEnv.colorShadow);
-        const cMid = hexToRgb01(activeEnv.colorMid);
-        const cHigh = hexToRgb01(activeEnv.colorHighlight);
-        const cSky = hexToRgb01(activeEnv.colorSky);
-
-        // Pass 1: Conservative Quarter-Resolution Depth Pre-Pass (runs once per camera pose on sample 0)
+        // Pass 1a & 1b: Conservative Quarter-Resolution Depth Pre-Pass + 3x3 Minimum Dilation (sample 0 only)
         const depthProg = getDepthProgram(realm.shaderIndex);
-        const canUseDepth = Boolean(depthTarget && depthProg);
-        const renderDepthW = depthTarget
-          ? Math.min(depthTarget.width, Math.max(80, Math.floor(renderW / 4)))
+        const canUseDepth = Boolean(
+          rawDepthTarget && dilatedDepthTarget && depthProg && depthDilateProgram,
+        );
+        const renderDepthW = rawDepthTarget
+          ? Math.min(rawDepthTarget.width, Math.max(80, Math.floor(renderW / 4)))
           : 0;
-        const renderDepthH = depthTarget
-          ? Math.min(depthTarget.height, Math.max(45, Math.floor(renderH / 4)))
+        const renderDepthH = rawDepthTarget
+          ? Math.min(rawDepthTarget.height, Math.max(45, Math.floor(renderH / 4)))
           : 0;
 
-        if (canUseDepth && depthTarget && depthProg && progStep.sampleIndex === 0) {
+        const basis = getCameraBasis(cam.yaw, cam.pitch, cam.roll);
+
+        if (
+          canUseDepth &&
+          rawDepthTarget &&
+          dilatedDepthTarget &&
+          depthProg &&
+          depthDilateProgram &&
+          progStep.sampleIndex === 0
+        ) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, null);
-          gl.bindFramebuffer(gl.FRAMEBUFFER, depthTarget.fbo);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, rawDepthTarget.fbo);
           gl.viewport(0, 0, renderDepthW, renderDepthH);
           gl.useProgram(depthProg.program);
           gl.bindVertexArray(vao);
@@ -1079,6 +1161,27 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.uniform1f(depthProg.locPower, renderPower);
           gl.uniform1f(depthProg.locScale, activeParams.scale);
           gl.uniform1i(depthProg.locMaxSteps, isSoftwareGl ? 36 : 56);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+
+          // Pass 1b: Pre-dilate 3x3 minimum depth once per pose so Pass 2 does 1 fetch instead of 9
+          const rawUvScaleX = renderDepthW / rawDepthTarget.width;
+          const rawUvScaleY = renderDepthH / rawDepthTarget.height;
+          const rawUvMaxX = Math.max(0, (renderDepthW - 0.5) / rawDepthTarget.width);
+          const rawUvMaxY = Math.max(0, (renderDepthH - 0.5) / rawDepthTarget.height);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, dilatedDepthTarget.fbo);
+          gl.viewport(0, 0, renderDepthW, renderDepthH);
+          gl.useProgram(depthDilateProgram.program);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, rawDepthTarget.tex);
+          gl.uniform1i(depthDilateProgram.locRawDepthTex, 0);
+          gl.uniform2f(
+            depthDilateProgram.locRawInvRes,
+            1 / rawDepthTarget.width,
+            1 / rawDepthTarget.height,
+          );
+          gl.uniform2f(depthDilateProgram.locRawUvScale, rawUvScaleX, rawUvScaleY);
+          gl.uniform2f(depthDilateProgram.locRawUvMax, rawUvMaxX, rawUvMaxY);
           gl.drawArrays(gl.TRIANGLES, 0, 3);
         }
 
@@ -1092,64 +1195,84 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           effectiveFocus,
         );
 
-        const accumUvScaleX = renderW / writeTarget.width;
-        const accumUvScaleY = renderH / writeTarget.height;
-        const accumUvMaxX = Math.max(0, (renderW - 0.5) / writeTarget.width);
-        const accumUvMaxY = Math.max(0, (renderH - 0.5) / writeTarget.height);
-
         gl.bindFramebuffer(gl.FRAMEBUFFER, writeTarget.fbo);
         gl.viewport(0, 0, renderW, renderH);
         gl.useProgram(compiled.program);
         gl.bindVertexArray(vao);
 
-        if (canUseDepth && depthTarget) {
+        if (canUseDepth && dilatedDepthTarget) {
           gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, depthTarget.tex);
-          gl.uniform1i(compiled.locDepthTex, 0);
-          gl.uniform2f(compiled.locDepthInvRes, 1 / depthTarget.width, 1 / depthTarget.height);
-          gl.uniform2f(
-            compiled.locDepthUvScale,
-            renderDepthW / depthTarget.width,
-            renderDepthH / depthTarget.height,
-          );
-          gl.uniform1i(compiled.locUseDepthPrepass, 1);
-        } else {
-          gl.uniform1i(compiled.locUseDepthPrepass, 0);
+          gl.bindTexture(gl.TEXTURE_2D, dilatedDepthTarget.tex);
         }
-
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, prevTarget.tex);
-        gl.uniform1i(compiled.locPrevAccum, 1);
-        gl.uniform2f(compiled.locAccumUvScale, accumUvScaleX, accumUvScaleY);
-        gl.uniform2f(compiled.locAccumUvMax, accumUvMaxX, accumUvMaxY);
 
-        gl.uniform2f(compiled.locResolution, renderW, renderH);
-        gl.uniform1f(compiled.locTime, elapsedSim);
-        gl.uniform3f(compiled.locCamPos, cam.pos.x, cam.pos.y, cam.pos.z);
-        gl.uniform3f(compiled.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
-        gl.uniform3f(compiled.locCamRight, basis.right.x, basis.right.y, basis.right.z);
-        gl.uniform3f(compiled.locCamUp, basis.up.x, basis.up.y, basis.up.z);
-        gl.uniform1f(compiled.locPower, renderPower);
-        gl.uniform1f(compiled.locScale, activeParams.scale);
-        gl.uniform1f(compiled.locFog, activeParams.fog);
-        gl.uniform1i(compiled.locMaxSteps, isSoftwareGl ? 54 : 96);
-        gl.uniform1i(compiled.locSoftShadow, isSoftwareGl ? 0 : 1);
-        gl.uniform3f(compiled.locSunDir, sunDir[0], sunDir[1], sunDir[2]);
-        gl.uniform1f(compiled.locKeyIntensity, activeEnv.keyIntensity);
-        gl.uniform1f(compiled.locAoStrength, activeEnv.ambientOcclusion);
-        gl.uniform1f(compiled.locSpecular, activeEnv.specular);
-        gl.uniform1f(compiled.locTextureStrength, activeEnv.textureStrength);
-        gl.uniform3f(compiled.locColorShadow, cShadow[0], cShadow[1], cShadow[2]);
-        gl.uniform3f(compiled.locColorMid, cMid[0], cMid[1], cMid[2]);
-        gl.uniform3f(compiled.locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);
-        gl.uniform3f(compiled.locColorSky, cSky[0], cSky[1], cSky[2]);
+        if (!compiled.samplersBound) {
+          gl.uniform1i(compiled.locDepthTex, 0);
+          gl.uniform1i(compiled.locPrevAccum, 1);
+          compiled.samplersBound = true;
+        }
+
+        // Cache unchanged scene uniforms per compiled program so progressive samples only update 6 values
+        const staticKey = `${sig}|${canUseDepth ? 1 : 0}|${renderDepthW}x${renderDepthH}`;
+        if (compiled.lastStaticSig !== staticKey || progStep.sampleIndex === 0) {
+          const sunDir = sunAnglesToDirection(renderSunAzimuth, renderSunElevation);
+          const cShadow = hexToRgb01(activeEnv.colorShadow);
+          const cMid = hexToRgb01(activeEnv.colorMid);
+          const cHigh = hexToRgb01(activeEnv.colorHighlight);
+          const cSky = hexToRgb01(activeEnv.colorSky);
+          const accumUvScaleX = renderW / writeTarget.width;
+          const accumUvScaleY = renderH / writeTarget.height;
+          const accumUvMaxX = Math.max(0, (renderW - 0.5) / writeTarget.width);
+          const accumUvMaxY = Math.max(0, (renderH - 0.5) / writeTarget.height);
+
+          if (canUseDepth && dilatedDepthTarget) {
+            gl.uniform2f(
+              compiled.locDepthUvScale,
+              renderDepthW / dilatedDepthTarget.width,
+              renderDepthH / dilatedDepthTarget.height,
+            );
+            gl.uniform2f(
+              compiled.locDepthUvMax,
+              Math.max(0, (renderDepthW - 0.5) / dilatedDepthTarget.width),
+              Math.max(0, (renderDepthH - 0.5) / dilatedDepthTarget.height),
+            );
+            gl.uniform1i(compiled.locUseDepthPrepass, 1);
+          } else {
+            gl.uniform1i(compiled.locUseDepthPrepass, 0);
+          }
+
+          gl.uniform2f(compiled.locAccumUvScale, accumUvScaleX, accumUvScaleY);
+          gl.uniform2f(compiled.locAccumUvMax, accumUvMaxX, accumUvMaxY);
+          gl.uniform2f(compiled.locResolution, renderW, renderH);
+          gl.uniform1f(compiled.locTime, elapsedSim);
+          gl.uniform3f(compiled.locCamPos, cam.pos.x, cam.pos.y, cam.pos.z);
+          gl.uniform3f(compiled.locCamForward, basis.forward.x, basis.forward.y, basis.forward.z);
+          gl.uniform3f(compiled.locCamRight, basis.right.x, basis.right.y, basis.right.z);
+          gl.uniform3f(compiled.locCamUp, basis.up.x, basis.up.y, basis.up.z);
+          gl.uniform1f(compiled.locPower, renderPower);
+          gl.uniform1f(compiled.locScale, activeParams.scale);
+          gl.uniform1f(compiled.locFog, activeParams.fog);
+          gl.uniform1i(compiled.locMaxSteps, isSoftwareGl ? 54 : 96);
+          gl.uniform3f(compiled.locSunDir, sunDir[0], sunDir[1], sunDir[2]);
+          gl.uniform1f(compiled.locKeyIntensity, activeEnv.keyIntensity);
+          gl.uniform1f(compiled.locAoStrength, activeEnv.ambientOcclusion);
+          gl.uniform1f(compiled.locSpecular, activeEnv.specular);
+          gl.uniform1f(compiled.locTextureStrength, activeEnv.textureStrength);
+          gl.uniform3f(compiled.locColorShadow, cShadow[0], cShadow[1], cShadow[2]);
+          gl.uniform3f(compiled.locColorMid, cMid[0], cMid[1], cMid[2]);
+          gl.uniform3f(compiled.locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);
+          gl.uniform3f(compiled.locColorSky, cSky[0], cSky[1], cSky[2]);
+          compiled.lastStaticSig = staticKey;
+        }
+
+        // Per-sample refinement uniforms
         gl.uniform1f(compiled.locBlendWeight, progStep.blendWeight);
         gl.uniform1i(compiled.locSampleIndex, progStep.sampleIndex);
         gl.uniform2f(compiled.locJitter, jx, jy);
         gl.uniform2f(compiled.locApertureOffset, ax, ay);
         gl.uniform1f(compiled.locDofAperture, dof.aperture);
         gl.uniform1f(compiled.locFocusDist, dof.focusDist);
-        gl.uniform1i(compiled.locUseHdrFallback, useHdrFallback);
 
         gl.drawArrays(gl.TRIANGLES, 0, 3);
 
@@ -1601,7 +1724,8 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.deleteProgram(cached.program);
         }
         mainProgramCache.clear();
-        gl.deleteProgram(presentProgram.program);
+        gl.deleteProgram(depthDilateProgram.program);
+        if (presentProgram) gl.deleteProgram(presentProgram.program);
         gl.deleteShader(sharedVs);
       };
     }, []);
