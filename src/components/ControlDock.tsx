@@ -138,7 +138,13 @@ export function ControlDock({
           }`}
           style={{
             background:
-              'linear-gradient(0deg, rgba(7, 9, 14, 0.68) 0%, rgba(7, 9, 14, 0.24) 52%, transparent 100%)',
+              'linear-gradient(0deg, rgba(7, 9, 14, 0.68) 0%, rgba(7, 9, 14, 0.28) 52%, transparent 100%)',
+            backdropFilter: 'blur(7px)',
+            WebkitBackdropFilter: 'blur(7px)',
+            maskImage:
+              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.65) 48%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(0deg, black 0%, rgba(0, 0, 0, 0.65) 48%, transparent 100%)',
           }}
         />
       )}
@@ -184,7 +190,7 @@ export function ControlDock({
                     onClick={onToggleCollapsed}
                     aria-label="Close control drawer (H)"
                     title="Close drawer (H)"
-                    className="flex h-7 w-7 items-center justify-center rounded-sm text-[#9aa6bc] hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer shrink-0"
+                    className="flex h-7 w-7 items-center justify-center rounded-sm text-[#9aa6bc] hover:text-white hover:bg-white/8 hover:backdrop-blur-sm transition-all duration-150 cursor-pointer shrink-0"
                   >
                     <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>

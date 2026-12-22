@@ -81,7 +81,13 @@ export function HudChrome({
           }`}
           style={{
             background:
-              'linear-gradient(180deg, rgba(7, 9, 14, 0.56) 0%, rgba(7, 9, 14, 0.18) 56%, transparent 100%)',
+              'linear-gradient(180deg, rgba(7, 9, 14, 0.56) 0%, rgba(7, 9, 14, 0.22) 56%, transparent 100%)',
+            backdropFilter: 'blur(7px)',
+            WebkitBackdropFilter: 'blur(7px)',
+            maskImage:
+              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.65) 45%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(180deg, black 0%, rgba(0, 0, 0, 0.65) 45%, transparent 100%)',
           }}
         />
       )}
@@ -172,7 +178,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onCopyShareLink();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
               style={linkCopied ? {color: accentHex} : undefined}
             >
               {linkCopied ? <Check className="h-4 w-4" /> : <Link2 className="h-4 w-4" />}
@@ -187,7 +193,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onCapturePostcard();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
               style={{color: accentHex}}
             >
               <Camera className="h-4 w-4" />
@@ -204,7 +210,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onToggleFrame();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
               style={frameVisible ? {color: accentHex} : undefined}
             >
               <Frame className="h-4 w-4" />
@@ -221,7 +227,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onToggleGalleryMode();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/80 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
             >
               <EyeOff className="h-4 w-4" />
             </button>
@@ -237,7 +243,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onToggleMute();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
             >
               {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
@@ -251,7 +257,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onResetCamera();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
             >
               <RotateCcw className="h-4 w-4" />
             </button>
@@ -265,7 +271,7 @@ export function HudChrome({
                 e.currentTarget.blur();
                 onTogglePause();
               }}
-              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer hud-text-shadow"
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
             >
               <Pause className="h-4 w-4" />
             </button>
@@ -359,14 +365,14 @@ export function HudChrome({
                   onResetCamera();
                   onTogglePause();
                 }}
-                className="px-4 py-2.5 rounded-sm bg-white/5 hover:bg-white/10 text-[#edf0f5] border border-white/12 font-medium text-sm transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                className="px-4 py-2.5 rounded-sm bg-white/5 hover:bg-white/10 backdrop-blur-md text-[#edf0f5] border border-white/12 font-medium text-sm transition-all duration-150 whitespace-nowrap cursor-pointer"
               >
                 Reset View
               </button>
               <button
                 type="button"
                 onClick={onReturnToTitle}
-                className="px-4 py-2.5 rounded-sm bg-transparent hover:bg-white/6 text-[#b8c1d1] hover:text-white border border-white/10 font-medium text-sm transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                className="px-4 py-2.5 rounded-sm bg-transparent hover:bg-white/6 hover:backdrop-blur-md text-[#b8c1d1] hover:text-white border border-white/10 font-medium text-sm transition-all duration-150 whitespace-nowrap cursor-pointer"
               >
                 Title Screen
               </button>

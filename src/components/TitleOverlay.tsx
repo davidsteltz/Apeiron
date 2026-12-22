@@ -25,11 +25,22 @@ export function TitleOverlay({
       className={`fixed inset-0 z-20 flex flex-col justify-between pointer-events-none transition-all duration-700 ease-out ${
         exiting ? 'opacity-0 -translate-y-2.5' : 'opacity-100 translate-y-0'
       }`}
-      style={{
-        background:
-          'linear-gradient(96deg, rgba(8, 10, 15, 0.78) 0%, rgba(8, 10, 15, 0.44) 36%, rgba(8, 10, 15, 0.08) 64%, transparent 100%)',
-      }}
     >
+      {/* Translucent atmospheric left scrim with feathered progressive optical blur */}
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 -z-10 pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(96deg, rgba(8, 10, 15, 0.78) 0%, rgba(8, 10, 15, 0.44) 36%, rgba(8, 10, 15, 0.08) 64%, transparent 100%)',
+          backdropFilter: 'blur(9px)',
+          WebkitBackdropFilter: 'blur(9px)',
+          maskImage:
+            'linear-gradient(96deg, black 0%, rgba(0, 0, 0, 0.78) 28%, rgba(0, 0, 0, 0.22) 48%, transparent 66%)',
+          WebkitMaskImage:
+            'linear-gradient(96deg, black 0%, rgba(0, 0, 0, 0.78) 28%, rgba(0, 0, 0, 0.22) 48%, transparent 66%)',
+        }}
+      />
       {/* Quiet Top Exhibition Plate Bar */}
       <header className="flex items-center justify-between gap-6 px-7 sm:px-14 lg:px-20 pt-7 sm:pt-9">
         <div className="flex items-center gap-3 min-w-0 hud-text-shadow">
@@ -185,7 +196,7 @@ export function TitleOverlay({
                 outlineColor: accentHex,
               }}
             >
-              <span>Explore World</span>
+              <span>Explore Boundlessly</span>
               <ArrowRight
                 className="h-3.5 w-3.5 transition-transform duration-200 group-hover:translate-x-1"
                 style={{color: accentHex}}

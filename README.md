@@ -1,4 +1,4 @@
-# Apeiron — 3D Fractal World
+# Apeiron — Explore boundlessly.
 
 Interactive WebGL2 raymarched 3D fractal explorer with four mathematical realms (Mandelbulb Abyss, Menger Cathedral, Apollonian Spires, Kleinian Canyon), free-flight controls, real-time shape morphing, and live lighting, shading, and color environment settings.
 

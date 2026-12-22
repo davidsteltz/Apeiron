@@ -100,7 +100,7 @@ export default function App() {
   // Collapsed by default so visitors arrive in an open, distractionless 100% canvas
   const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
   const [galleryMode, setGalleryMode] = useState<boolean>(false);
-  const [frameVisible, setFrameVisible] = useState<boolean>(false);
+  const [frameVisible, setFrameVisible] = useState<boolean>(true);
   const [isFlying, setIsFlying] = useState<boolean>(false);
   const [idleQuiet, setIdleQuiet] = useState<boolean>(false);
   const [showFocusWhisper, setShowFocusWhisper] = useState<boolean>(true);
@@ -616,9 +616,9 @@ export default function App() {
         onFlightActivityChange={handleFlightActivityChange}
       />
 
-      {/* Optional Exhibition Passe-Partout / Optical Viewfinder Frame */}
+      {/* Exhibition Passe-Partout / Optical Viewfinder Frame */}
       {mode !== 'title' && !capturedPostcard && (
-        <ExhibitionFrame visible={frameVisible} accentHex={accentHex} />
+        <ExhibitionFrame visible={frameVisible && !galleryMode} accentHex={accentHex} />
       )}
 
       {/* Transient Optical Cinema Focus Reticle */}
@@ -633,7 +633,7 @@ export default function App() {
       {shutterFlash && (
         <div
           aria-hidden="true"
-          className="fixed inset-0 z-50 pointer-events-none bg-white/25 transition-opacity duration-150"
+          className="fixed inset-0 z-50 pointer-events-none bg-white/25 backdrop-blur-xs transition-opacity duration-150"
         />
       )}
 

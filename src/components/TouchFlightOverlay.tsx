@@ -148,7 +148,7 @@ export function TouchFlightOverlay({
           onPointerMove={handleStickPointerMove}
           onPointerUp={handleStickPointerUp}
           onPointerCancel={handleStickPointerUp}
-          className={`relative flex h-24 w-24 items-center justify-center rounded-full border touch-none transition-colors duration-150 ${
+          className={`relative flex h-24 w-24 items-center justify-center rounded-full border backdrop-blur-md touch-none transition-colors duration-150 ${
             stickActive
               ? 'border-[#e2a854]/65 bg-[#090b10]/65'
               : 'border-white/14 bg-[#090b10]/45'
@@ -176,7 +176,7 @@ export function TouchFlightOverlay({
           {/* Responsive Thumb Puck */}
           <div
             ref={knobRef}
-            className={`pointer-events-none h-10 w-10 rounded-full border transition-colors duration-150 ${
+            className={`pointer-events-none h-10 w-10 rounded-full border backdrop-blur-sm transition-colors duration-150 ${
               stickActive
                 ? 'border-[#e2a854] bg-[#e2a854]/30'
                 : 'border-white/28 bg-white/12'
@@ -200,7 +200,7 @@ export function TouchFlightOverlay({
           onPointerDown={handleAltitudeDown(1)}
           onPointerUp={handleAltitudeUp}
           onPointerCancel={handleAltitudeUp}
-          className={`flex h-11 w-11 items-center justify-center rounded-full border touch-none transition-colors duration-150 cursor-pointer ${
+          className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md touch-none transition-colors duration-150 cursor-pointer ${
             rising
               ? 'border-[#e2a854] bg-[#e2a854]/28 text-[#f4f6fa]'
               : 'border-white/14 bg-[#090b10]/50 text-[#cfd7e6]'
@@ -217,7 +217,7 @@ export function TouchFlightOverlay({
           onPointerDown={handleAltitudeDown(-1)}
           onPointerUp={handleAltitudeUp}
           onPointerCancel={handleAltitudeUp}
-          className={`flex h-11 w-11 items-center justify-center rounded-full border touch-none transition-colors duration-150 cursor-pointer ${
+          className={`flex h-11 w-11 items-center justify-center rounded-full border backdrop-blur-md touch-none transition-colors duration-150 cursor-pointer ${
             diving
               ? 'border-[#e2a854] bg-[#e2a854]/28 text-[#f4f6fa]'
               : 'border-white/14 bg-[#090b10]/50 text-[#cfd7e6]'

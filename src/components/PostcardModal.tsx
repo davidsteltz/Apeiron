@@ -161,7 +161,7 @@ export function PostcardModal({
               type="button"
               aria-label="Close postcard preview"
               onClick={onClose}
-              className="flex h-8 w-8 items-center justify-center rounded-sm text-[#a5b0c4] hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer"
+              className="flex h-8 w-8 items-center justify-center rounded-sm text-[#a5b0c4] hover:text-white hover:bg-white/8 hover:backdrop-blur-sm transition-all duration-150 cursor-pointer"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -169,7 +169,7 @@ export function PostcardModal({
         </div>
 
         {/* Rendered Postcard Preview */}
-        <div className="mt-4 flex items-center justify-center bg-[#06080d]/70 p-2.5 sm:p-4 overflow-hidden">
+        <div className="mt-4 flex items-center justify-center bg-[#06080d]/70 backdrop-blur-md p-2.5 sm:p-4 overflow-hidden">
           <img
             src={previewUrl}
             alt={`Apeiron postcard from ${metadata.realmName}`}
@@ -201,7 +201,7 @@ export function PostcardModal({
               <button
                 type="button"
                 onClick={onCopyShareLink}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-white/5 hover:bg-white/10 text-[#edf0f5] border border-white/12 font-medium text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-white/5 hover:bg-white/10 backdrop-blur-md text-[#edf0f5] border border-white/12 font-medium text-xs transition-all duration-150 whitespace-nowrap cursor-pointer"
               >
                 {linkCopied ? (
                   <>
@@ -221,7 +221,7 @@ export function PostcardModal({
               <button
                 type="button"
                 onClick={handleCopyImage}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-white/5 hover:bg-white/10 text-[#edf0f5] border border-white/12 font-medium text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-2 rounded-sm bg-white/5 hover:bg-white/10 backdrop-blur-md text-[#edf0f5] border border-white/12 font-medium text-xs transition-all duration-150 whitespace-nowrap cursor-pointer"
               >
                 {copied ? (
                   <>
