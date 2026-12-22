@@ -243,6 +243,39 @@ export function applyPalettePreset(
   };
 }
 
+const PALETTE_ACCENT_MAP: Record<PalettePresetId, string> = {
+  'obsidian-gold': '#e2a854',
+  'sandstone-brass': '#dda45e',
+  'glacial-jade': '#65cfc6',
+  'volcanic-copper': '#e2885c',
+  'alpine-slate': '#a8c6e8',
+};
+
+/**
+ * Resolves a luminous, high-contrast UI accent color harmonized with the active palette or realm.
+ * Guarantees dark-mode legibility even when a user picks a very dark custom highlight swatch.
+ */
+export function resolveAdaptiveAccentHex(
+  environment: EnvironmentSettings,
+  realmAccentHex: string,
+): string {
+  if (environment.paletteId !== 'custom') {
+    return PALETTE_ACCENT_MAP[environment.paletteId] ?? realmAccentHex;
+  }
+  const [r, g, b] = hexToRgb01(environment.colorHighlight);
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  if (luma >= 0.42) {
+    return normalizeHexColor(environment.colorHighlight, realmAccentHex);
+  }
+  // Lift dark custom highlights toward soft parchment so hairlines and text stay AA-legible
+  const lift = Math.min(0.65, (0.48 - luma) * 1.15);
+  const toByte = (c: number) =>
+    Math.round(Math.max(0, Math.min(1, c + (0.94 - c) * lift)) * 255)
+      .toString(16)
+      .padStart(2, '0');
+  return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
+}
+
 function parseEnvNumber(
   raw: string | undefined,
   min: number,

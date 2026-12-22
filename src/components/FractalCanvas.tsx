@@ -116,6 +116,7 @@ interface FractalCanvasProps {
   onGamepadStatus?: (status: GamepadConnectionInfo) => void;
   onGamepadAction?: (actions: GamepadButtonActions) => void;
   onTouchDetected?: () => void;
+  onFlightActivityChange?: (active: boolean) => void;
 }
 
 interface CompiledDepthProgram {
@@ -417,6 +418,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       onGamepadStatus,
       onGamepadAction,
       onTouchDetected,
+      onFlightActivityChange,
     },
     ref,
   ) {
@@ -440,6 +442,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       onGamepadStatus,
       onGamepadAction,
       onTouchDetected,
+      onFlightActivityChange,
     });
     propsRef.current = {
       realmId,
@@ -457,6 +460,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       onGamepadStatus,
       onGamepadAction,
       onTouchDetected,
+      onFlightActivityChange,
     };
 
     const initialRealm = getRealmById(realmId);
@@ -980,6 +984,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       let stillElapsed = 0;
       let poseNotifiedForStill = false;
       let lastFrameDrew = false;
+      let lastReportedFlight = false;
 
       const presentAccumToScreen = (exposure: number, renderW: number, renderH: number) => {
         const readTarget = accumTargets[accumReadIdx];
@@ -1646,6 +1651,10 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           lastFrameDrew = didDraw;
 
           if (curMode === 'playing') {
+            if (isCameraMoving !== lastReportedFlight) {
+              lastReportedFlight = isCameraMoving;
+              propsRef.current.onFlightActivityChange?.(isCameraMoving);
+            }
             if (isCameraMoving) {
               stillElapsed = 0;
               poseNotifiedForStill = false;
@@ -1661,6 +1670,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                 });
               }
             }
+          } else if (lastReportedFlight) {
+            lastReportedFlight = false;
+            propsRef.current.onFlightActivityChange?.(false);
           }
 
           if (telemetryCb && now - lastTelemetryAt > 140 && (isCameraMoving || didDraw)) {

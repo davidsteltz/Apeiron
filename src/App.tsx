@@ -1,5 +1,6 @@
-import {useCallback, useEffect, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {ControlDock, type DockTab} from './components/ControlDock';
+import {ExhibitionFrame} from './components/ExhibitionFrame';
 import {FocusReticle, type FocusReticlePulse} from './components/FocusReticle';
 import {
   DEFAULT_FLIGHT_SETTINGS,
@@ -13,6 +14,7 @@ import {
 } from './components/FractalCanvas';
 import {HudChrome} from './components/HudChrome';
 import {PostcardModal} from './components/PostcardModal';
+import {RealmCurtain, type RealmCurtainState} from './components/RealmCurtain';
 import {TitleOverlay} from './components/TitleOverlay';
 import {TouchFlightOverlay} from './components/TouchFlightOverlay';
 import {
@@ -20,6 +22,7 @@ import {
   applyEnvOverrides,
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
+  resolveAdaptiveAccentHex,
   type EnvironmentSettings,
 } from './fractal/environment';
 import type {GamepadButtonActions} from './fractal/gamepad';
@@ -60,6 +63,7 @@ export default function App() {
   const [mode, setMode] = useState<AppMode>(() =>
     initialShared || readInitialAutostart() ? 'playing' : 'title',
   );
+  const [titleExiting, setTitleExiting] = useState(false);
   const [realmId, setRealmId] = useState<RealmId>(() => initialShared?.realmId ?? 'mandelbulb');
   const realm = getRealmById(realmId);
 
@@ -73,7 +77,10 @@ export default function App() {
     initialShared?.cinemaFocus ? {...initialShared.cinemaFocus} : {...DEFAULT_CINEMA_FOCUS},
   );
   const [focusReticle, setFocusReticle] = useState<FocusReticlePulse | null>(null);
+  const [realmCurtain, setRealmCurtain] = useState<RealmCurtainState | null>(null);
   const focusReticleTimerRef = useRef<number>(0);
+  const realmCurtainTimerRef = useRef<number>(0);
+  const titleExitTimerRef = useRef<number>(0);
 
   const [flightSettings, setFlightSettings] = useState<FlightSettings>(() => ({
     ...DEFAULT_FLIGHT_SETTINGS,
@@ -90,9 +97,13 @@ export default function App() {
   const [livingDrift, setLivingDrift] = useState(false);
   const [activeVistaId, setActiveVistaId] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>('realms');
-  const [dockCollapsed, setDockCollapsed] = useState<boolean>(
-    () => detectCoarseTouchDevice() && typeof window !== 'undefined' && window.innerWidth < 768,
-  );
+  // Collapsed by default so visitors arrive in an open, distractionless 100% canvas
+  const [dockCollapsed, setDockCollapsed] = useState<boolean>(true);
+  const [galleryMode, setGalleryMode] = useState<boolean>(false);
+  const [frameVisible, setFrameVisible] = useState<boolean>(false);
+  const [isFlying, setIsFlying] = useState<boolean>(false);
+  const [idleQuiet, setIdleQuiet] = useState<boolean>(false);
+  const [showFocusWhisper, setShowFocusWhisper] = useState<boolean>(true);
   const [hudVisible, setHudVisible] = useState(true);
   const [muted, setMuted] = useState(true);
   const [linkCopied, setLinkCopied] = useState(false);
@@ -117,6 +128,16 @@ export default function App() {
   const stateRef = useRef({realmId, params, environment, cinemaFocus});
   stateRef.current = {realmId, params, environment, cinemaFocus};
 
+  const accentHex = useMemo(
+    () => resolveAdaptiveAccentHex(environment, realm.accentHex),
+    [environment, realm.accentHex],
+  );
+
+  // Sync adaptive mineral accent to root CSS variable for smooth chromatic harmony
+  useEffect(() => {
+    document.documentElement.style.setProperty('--accent', accentHex);
+  }, [accentHex]);
+
   // Mirror state machine to document.body.dataset.state
   useEffect(() => {
     document.body.dataset.state = mode;
@@ -129,11 +150,39 @@ export default function App() {
     fractalAudio.setActive(mode === 'playing');
   }, [realmId, muted, mode]);
 
+  // One-time ephemeral whisper on arrival that quietly vanishes after 5.5 seconds
+  useEffect(() => {
+    if (mode !== 'playing' || !showFocusWhisper) return;
+    const id = window.setTimeout(() => setShowFocusWhisper(false), 5500);
+    return () => window.clearTimeout(id);
+  }, [mode, showFocusWhisper]);
+
+  // Auto-quiet HUD after 4.8s of stillness when drawer is closed; wakes on pointer move
+  useEffect(() => {
+    if (mode !== 'playing' || !dockCollapsed || galleryMode || capturedPostcard) {
+      setIdleQuiet(false);
+      return;
+    }
+    let timer = window.setTimeout(() => setIdleQuiet(true), 4800);
+    const wake = () => {
+      setIdleQuiet(false);
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setIdleQuiet(true), 4800);
+    };
+    window.addEventListener('pointermove', wake, {passive: true});
+    window.addEventListener('pointerdown', wake, {passive: true});
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pointermove', wake);
+      window.removeEventListener('pointerdown', wake);
+    };
+  }, [mode, dockCollapsed, galleryMode, capturedPostcard]);
+
   useEffect(() => {
     return () => {
-      if (focusReticleTimerRef.current) {
-        window.clearTimeout(focusReticleTimerRef.current);
-      }
+      if (focusReticleTimerRef.current) window.clearTimeout(focusReticleTimerRef.current);
+      if (realmCurtainTimerRef.current) window.clearTimeout(realmCurtainTimerRef.current);
+      if (titleExitTimerRef.current) window.clearTimeout(titleExitTimerRef.current);
     };
   }, []);
 
@@ -193,16 +242,37 @@ export default function App() {
     canvasRef.current?.setTouchFlightInput(input);
   }, []);
 
-  const handleSelectRealm = useCallback((nextId: RealmId) => {
-    const nextRealm = getRealmById(nextId);
-    setRealmId(nextId);
-    setActiveVistaId(null);
-    setParams((prev) => ({...nextRealm.defaults, speed: prev.speed}));
-    setEnvironment(getInitialEnvironment(nextId));
-    setCinemaFocus((prev) => ({...prev, locked: false}));
-    setFocusReticle(null);
-    fractalAudio.playChime(1 + nextRealm.shaderIndex * 0.14);
-  }, []);
+  const handleSelectRealm = useCallback(
+    (nextId: RealmId) => {
+      const nextRealm = getRealmById(nextId);
+      const nextEnv = getInitialEnvironment(nextId);
+      const nextAccent = resolveAdaptiveAccentHex(nextEnv, nextRealm.accentHex);
+
+      // Sweep theatrical editorial curtain when switching realms during live exploration
+      if (mode === 'playing' && nextId !== stateRef.current.realmId) {
+        if (realmCurtainTimerRef.current) {
+          window.clearTimeout(realmCurtainTimerRef.current);
+        }
+        setRealmCurtain({
+          id: Date.now() + Math.random(),
+          realm: nextRealm,
+          accentHex: nextAccent,
+        });
+        realmCurtainTimerRef.current = window.setTimeout(() => {
+          setRealmCurtain(null);
+        }, 780);
+      }
+
+      setRealmId(nextId);
+      setActiveVistaId(null);
+      setParams((prev) => ({...nextRealm.defaults, speed: prev.speed}));
+      setEnvironment(nextEnv);
+      setCinemaFocus((prev) => ({...prev, locked: false}));
+      setFocusReticle(null);
+      fractalAudio.playChime(1 + nextRealm.shaderIndex * 0.14);
+    },
+    [mode],
+  );
 
   const handleSelectVista = useCallback((vista: CuratedVista) => {
     setActiveVistaId(vista.id);
@@ -217,6 +287,7 @@ export default function App() {
   }, []);
 
   const handleFocusPull = useCallback((event: FocusPullEvent) => {
+    setShowFocusWhisper(false);
     setCinemaFocus((prev) => {
       const next: CinemaFocusState = event.hit
         ? {
@@ -272,25 +343,43 @@ export default function App() {
   }, []);
 
   const handleStartExplore = useCallback(() => {
+    if (titleExiting) return;
     if (document.activeElement instanceof HTMLElement) {
       document.activeElement.blur();
     }
-    if (touchMode && typeof window !== 'undefined' && window.innerWidth < 768) {
-      setDockCollapsed(true);
-    }
-    canvasRef.current?.resetCamera(true);
-    document.body.dataset.state = 'playing';
-    setMode('playing');
+    setDockCollapsed(true);
+    setGalleryMode(false);
+    setTitleExiting(true);
+    // Smoothly glide camera out of title orbit into the opening sculptural composition
+    canvasRef.current?.resetCamera(false);
     fractalAudio.playChime(1.0);
-  }, [touchMode]);
+    if (titleExitTimerRef.current) {
+      window.clearTimeout(titleExitTimerRef.current);
+    }
+    titleExitTimerRef.current = window.setTimeout(() => {
+      document.body.dataset.state = 'playing';
+      setMode('playing');
+      setTitleExiting(false);
+    }, 520);
+  }, [titleExiting]);
 
   const handleReturnToTitle = useCallback(() => {
+    setGalleryMode(false);
+    setDockCollapsed(true);
+    setTitleExiting(false);
     setMode('title');
   }, []);
 
   const handleTelemetry = useCallback((next: CameraTelemetry) => {
     setTelemetry(next);
     fractalAudio.updateFlightTone(next.speed, next.surfaceDistance);
+  }, []);
+
+  const handleFlightActivityChange = useCallback((active: boolean) => {
+    setIsFlying(active);
+    if (active) {
+      setShowFocusWhisper(false);
+    }
   }, []);
 
   const handleCapturePostcard = useCallback(() => {
@@ -304,14 +393,16 @@ export default function App() {
       canvas: snap,
       metadata: {
         realmId: realm.id,
+        plate: realm.plate,
         realmName: realm.name,
         formula: realm.formula,
         x: t.x,
         y: t.y,
         z: t.z,
+        accentHex,
       },
     });
-  }, [realm.id, realm.name, realm.formula]);
+  }, [realm.id, realm.plate, realm.name, realm.formula, accentHex]);
 
   const handleGamepadAction = useCallback(
     (actions: GamepadButtonActions) => {
@@ -386,7 +477,21 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (galleryMode) {
+          setGalleryMode(false);
+          return;
+        }
+        if (!dockCollapsed && mode === 'playing') {
+          setDockCollapsed(true);
+          return;
+        }
+        setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'));
+        return;
+      }
+
+      if (e.code === 'KeyP') {
         e.preventDefault();
         setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'));
         return;
@@ -394,7 +499,23 @@ export default function App() {
 
       if (mode !== 'playing') return;
 
-      if (!e.repeat && e.code === 'KeyS' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      // Collapse summoned drawer gently when user starts flying with WASD
+      if (
+        !dockCollapsed &&
+        (e.code === 'KeyW' || e.code === 'KeyA' || e.code === 'KeyS' || e.code === 'KeyD')
+      ) {
+        setDockCollapsed(true);
+      }
+
+      if (!e.repeat && e.code === 'KeyG') {
+        e.preventDefault();
+        setGalleryMode((prev) => !prev);
+        return;
+      }
+
+      if (!e.repeat && e.code === 'KeyF') {
+        e.preventDefault();
+        setFrameVisible((prev) => !prev);
         return;
       }
 
@@ -410,13 +531,14 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'KeyH') {
+      if (!e.repeat && e.code === 'KeyH') {
         e.preventDefault();
+        setGalleryMode(false);
         setDockCollapsed((prev) => !prev);
         return;
       }
 
-      if (e.code === 'KeyM') {
+      if (!e.repeat && e.code === 'KeyM') {
         e.preventDefault();
         setMuted((prev) => !prev);
         return;
@@ -427,6 +549,25 @@ export default function App() {
         setActiveVistaId(null);
         setCinemaFocus((prev) => ({...prev, locked: false}));
         canvasRef.current?.resetCamera(false);
+        return;
+      }
+
+      // Direct plate selection via keys 1-4
+      if (!e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const plateIdx =
+          e.code === 'Digit1'
+            ? 0
+            : e.code === 'Digit2'
+              ? 1
+              : e.code === 'Digit3'
+                ? 2
+                : e.code === 'Digit4'
+                  ? 3
+                  : -1;
+        if (plateIdx >= 0 && FRACTAL_REALMS[plateIdx]) {
+          e.preventDefault();
+          handleSelectRealm(FRACTAL_REALMS[plateIdx].id);
+        }
       }
     };
 
@@ -434,7 +575,18 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [mode, capturedPostcard, handleStartExplore, handleCapturePostcard, handleCopyShareLink]);
+  }, [
+    mode,
+    galleryMode,
+    dockCollapsed,
+    capturedPostcard,
+    handleStartExplore,
+    handleCapturePostcard,
+    handleCopyShareLink,
+    handleSelectRealm,
+  ]);
+
+  const autoQuiet = (isFlying || idleQuiet) && dockCollapsed && !galleryMode;
 
   return (
     <main className="relative h-screen w-screen overflow-hidden bg-[#090b10] select-none">
@@ -451,7 +603,7 @@ export default function App() {
         environment={environment}
         cinemaFocus={cinemaFocus}
         flightSettings={flightSettings}
-        mode={capturedPostcard ? 'paused' : mode}
+        mode={capturedPostcard ? 'paused' : mode === 'title' && titleExiting ? 'playing' : mode}
         autoOrbit={autoOrbit}
         livingDrift={livingDrift}
         onTelemetry={handleTelemetry}
@@ -461,10 +613,21 @@ export default function App() {
         onGamepadStatus={setGamepad}
         onGamepadAction={handleGamepadAction}
         onTouchDetected={handleTouchDetected}
+        onFlightActivityChange={handleFlightActivityChange}
       />
 
+      {/* Optional Exhibition Passe-Partout / Optical Viewfinder Frame */}
+      {mode !== 'title' && !capturedPostcard && (
+        <ExhibitionFrame visible={frameVisible} accentHex={accentHex} />
+      )}
+
       {/* Transient Optical Cinema Focus Reticle */}
-      {mode === 'playing' && !capturedPostcard && <FocusReticle pulse={focusReticle} />}
+      {mode === 'playing' && !capturedPostcard && (
+        <FocusReticle pulse={focusReticle} accentHex={accentHex} />
+      )}
+
+      {/* Atmospheric Editorial Curtain on Realm Switch */}
+      {mode === 'playing' && !capturedPostcard && <RealmCurtain curtain={realmCurtain} />}
 
       {/* Subtle camera shutter flash on postcard capture */}
       {shutterFlash && (
@@ -474,31 +637,40 @@ export default function App() {
         />
       )}
 
-      {/* Title Screen */}
+      {/* Exhibition Title Plate */}
       {mode === 'title' && (
         <TitleOverlay
           realm={realm}
+          accentHex={accentHex}
+          exiting={titleExiting}
           gamepadConnected={gamepad.connected}
           touchMode={touchMode}
+          onSelectRealm={handleSelectRealm}
           onStartExplore={handleStartExplore}
         />
       )}
 
-      {/* Active HUD, Touch Flight Pad & Unified Collapsible Control Dock */}
+      {/* Borderless Perimeter HUD, Touch Flight Pad & Whisper Control Dock */}
       {mode !== 'title' && (
         <>
           <HudChrome
             realm={realm}
+            accentHex={accentHex}
             telemetry={telemetry}
             gamepad={gamepad}
             cinemaFocus={cinemaFocus}
             linkCopied={linkCopied}
             muted={muted}
             hudVisible={hudVisible && !capturedPostcard}
+            galleryMode={galleryMode}
+            frameVisible={frameVisible}
+            autoQuiet={autoQuiet}
             paused={mode === 'paused'}
             onClearFocus={handleClearFocus}
             onCopyShareLink={handleCopyShareLink}
             onCapturePostcard={handleCapturePostcard}
+            onToggleFrame={() => setFrameVisible((prev) => !prev)}
+            onToggleGalleryMode={() => setGalleryMode((prev) => !prev)}
             onToggleMute={() => setMuted((prev) => !prev)}
             onResetCamera={() => {
               setActiveVistaId(null);
@@ -512,7 +684,13 @@ export default function App() {
           />
 
           <TouchFlightOverlay
-            visible={mode === 'playing' && !capturedPostcard && touchPadEnabled && dockCollapsed}
+            visible={
+              mode === 'playing' &&
+              !capturedPostcard &&
+              !galleryMode &&
+              touchPadEnabled &&
+              dockCollapsed
+            }
             onChangeFlight={handleTouchFlight}
           />
 
@@ -522,9 +700,17 @@ export default function App() {
               onSelectTab={(tab) => {
                 setDockTab(tab);
                 setHudVisible(true);
+                setShowFocusWhisper(false);
               }}
               collapsed={dockCollapsed}
-              onToggleCollapsed={() => setDockCollapsed((prev) => !prev)}
+              onToggleCollapsed={() => {
+                setDockCollapsed((prev) => !prev);
+                setShowFocusWhisper(false);
+              }}
+              galleryMode={galleryMode}
+              autoQuiet={autoQuiet}
+              showFocusWhisper={showFocusWhisper}
+              accentHex={accentHex}
               realm={realm}
               activeVistaId={activeVistaId}
               onSelectRealm={handleSelectRealm}
@@ -548,6 +734,8 @@ export default function App() {
               gamepad={gamepad}
               touchPadEnabled={touchPadEnabled}
               onToggleTouchPad={handleToggleTouchPad}
+              frameVisible={frameVisible}
+              onToggleFrame={() => setFrameVisible((prev) => !prev)}
               autoOrbit={autoOrbit}
               onToggleAutoOrbit={() => setAutoOrbit((prev) => !prev)}
               livingDrift={livingDrift}
@@ -559,6 +747,7 @@ export default function App() {
             <PostcardModal
               sourceCanvas={capturedPostcard.canvas}
               metadata={capturedPostcard.metadata}
+              accentHex={accentHex}
               linkCopied={linkCopied}
               onCopyShareLink={handleCopyShareLink}
               onClose={() => setCapturedPostcard(null)}

@@ -5,11 +5,13 @@ export type PostcardStyle = 'postcard' | 'clean';
 
 export interface PostcardMetadata {
   realmId: RealmId;
+  plate?: string;
   realmName: string;
   formula: string;
   x: number;
   y: number;
   z: number;
+  accentHex?: string;
   caption?: string;
 }
 
@@ -93,6 +95,7 @@ function drawHexEmblem(
   cx: number,
   cy: number,
   radius: number,
+  accentHex: string,
 ) {
   const drawPoly = (r: number, stroke: string, lineWidth: number, fill?: string) => {
     ctx.beginPath();
@@ -115,9 +118,9 @@ function drawHexEmblem(
 
   ctx.save();
   ctx.lineJoin = 'round';
-  drawPoly(radius, '#e2a854', Math.max(1.5, radius * 0.085), 'rgba(14, 17, 24, 0.9)');
+  drawPoly(radius, accentHex, Math.max(1.5, radius * 0.085), 'rgba(14, 17, 24, 0.9)');
   drawPoly(radius * 0.66, 'rgba(237, 240, 245, 0.55)', Math.max(1.2, radius * 0.065));
-  drawPoly(radius * 0.34, '#e2a854', Math.max(1.2, radius * 0.07), 'rgba(226, 168, 84, 0.22)');
+  drawPoly(radius * 0.34, accentHex, Math.max(1.2, radius * 0.07));
 
   ctx.strokeStyle = 'rgba(237, 240, 245, 0.26)';
   ctx.lineWidth = Math.max(1, radius * 0.055);
@@ -178,8 +181,9 @@ export function renderPostcardCanvas(
   const rightX = layout.width - layout.padding;
   const scaleFactor = Math.max(0.75, Math.min(1.25, layout.width / 1500));
 
+  const accentHex = metadata.accentHex ?? '#e2a854';
   const emblemRadius = Math.round(18 * scaleFactor);
-  drawHexEmblem(ctx, leftX + emblemRadius, footerCenterY, emblemRadius);
+  drawHexEmblem(ctx, leftX + emblemRadius, footerCenterY, emblemRadius, accentHex);
 
   const brandX = leftX + emblemRadius * 2 + Math.round(16 * scaleFactor);
   const titleSize = Math.round(28 * scaleFactor);
@@ -206,7 +210,7 @@ export function renderPostcardCanvas(
   if ('letterSpacing' in ctx) {
     (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.015em';
   }
-  ctx.fillStyle = 'rgba(226, 168, 84, 0.94)';
+  ctx.fillStyle = accentHex;
   ctx.font = `italic 400 ${greekSize}px "Cormorant Garamond", Georgia, serif`;
   ctx.fillText('ἄπειρον', brandX + titleWidth + Math.round(13 * scaleFactor), titleBaselineY);
 
@@ -231,8 +235,9 @@ export function renderPostcardCanvas(
     (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '-0.012em';
   }
   ctx.font = `600 ${Math.round(18 * scaleFactor)}px "Archivo", ui-sans-serif, system-ui, sans-serif`;
+  const plateLabel = metadata.plate ? `Plate ${metadata.plate} · ${metadata.realmName}` : metadata.realmName;
   ctx.fillText(
-    metadata.realmName,
+    plateLabel,
     rightX,
     footerCenterY - Math.round(3 * scaleFactor),
   );

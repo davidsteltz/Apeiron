@@ -5,6 +5,7 @@ import {
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
   hexToRgb01,
+  resolveAdaptiveAccentHex,
   resolveMaterialShaderIndex,
   sunAnglesToDirection,
 } from './environment';
@@ -83,4 +84,18 @@ test('applyEnvOverrides parses valid VITE_FRACTAL_* vars and safely ignores inva
   assert.equal(next.colorHighlight, '#f0b24a');
   // Invalid sky color falls back to selected alpine-slate preset sky
   assert.equal(next.colorSky, '#1c2a3a');
+});
+
+test('resolveAdaptiveAccentHex harmonizes with palettes and lifts dark custom highlights', () => {
+  const jadeEnv = getDefaultEnvironmentForRealm('apollonian');
+  assert.equal(resolveAdaptiveAccentHex(jadeEnv, '#4fb8b2'), '#65cfc6');
+
+  const brightCustom = {...jadeEnv, paletteId: 'custom' as const, colorHighlight: '#f2c17d'};
+  assert.equal(resolveAdaptiveAccentHex(brightCustom, '#e2a854'), '#f2c17d');
+
+  const darkCustom = {...jadeEnv, paletteId: 'custom' as const, colorHighlight: '#181a24'};
+  const lifted = resolveAdaptiveAccentHex(darkCustom, '#e2a854');
+  const [r, g, b] = hexToRgb01(lifted);
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  assert.ok(luma >= 0.4, `expected lifted dark custom accent luma >= 0.4, got ${luma}`);
 });

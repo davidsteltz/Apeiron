@@ -1224,6 +1224,15 @@ void main() {
   vec2 srcUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
   vec3 center = decodeAccum(texture(uAccumTex, srcUv).rgb);
 
+  // Subtle radial optical edge dispersion (strictly outer-frame so center remains razor sharp)
+  vec2 centered = vUv - 0.5;
+  float edgeWeight = dot(centered, centered) * 4.0;
+  vec2 caOffset = centered * invRes * (1.35 * edgeWeight);
+  float edgeR = decodeAccum(texture(uAccumTex, clamp(srcUv + caOffset, vec2(0.0), uAccumUvMax)).rgb).r;
+  float edgeB = decodeAccum(texture(uAccumTex, clamp(srcUv - caOffset, vec2(0.0), uAccumUvMax)).rgb).b;
+  center.r = mix(center.r, edgeR, clamp(edgeWeight * 0.55, 0.0, 0.45));
+  center.b = mix(center.b, edgeB, clamp(edgeWeight * 0.55, 0.0, 0.45));
+
   // Whisper-soft dual-ring optical micro-bloom on bright HDR specular glints & horizon sun
   vec2 d1 = invRes * 1.85;
   vec2 d2 = invRes * 4.25;
@@ -1241,15 +1250,18 @@ void main() {
 
   // Subtle natural optical lens vignette
   vec2 q = vUv * (1.0 - vUv);
-  float vig = pow(clamp(q.x * q.y * 16.0, 0.0, 1.0), 0.13);
-  col *= mix(0.76, 1.0, vig);
+  float vig = pow(clamp(q.x * q.y * 16.0, 0.0, 1.0), 0.14);
+  col *= mix(0.72, 1.0, vig);
 
   // Filmic ACES tone mapping + sRGB encoding
   col = acesToneMap(col * clamp(uExposure, 0.5, 2.2) * 1.12);
   col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
 
-  // Sub-pixel 1-LSB IGN dither eliminates 8-bit sky and fog gradient banding
-  col += (ign(vUv * uResolution) - 0.5) / 255.0;
+  // Fine organic 35mm monochrome micro-grain + 1-LSB IGN dither (zero extra texture taps)
+  float noise = ign(vUv * uResolution) - 0.5;
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  float grainAmp = mix(0.012, 0.004, smoothstep(0.15, 0.85, luma));
+  col += noise * grainAmp + noise / 255.0;
   outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;

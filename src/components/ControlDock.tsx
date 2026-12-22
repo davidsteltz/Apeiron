@@ -1,4 +1,4 @@
-import {ChevronDown, ChevronUp, Gamepad2, RotateCcw, Sun} from 'lucide-react';
+import {Gamepad2, RotateCcw, X} from 'lucide-react';
 import {
   COLOR_PALETTES,
   SURFACE_MATERIALS,
@@ -24,6 +24,10 @@ interface ControlDockProps {
   onSelectTab: (tab: DockTab) => void;
   collapsed: boolean;
   onToggleCollapsed: () => void;
+  galleryMode: boolean;
+  autoQuiet: boolean;
+  showFocusWhisper: boolean;
+  accentHex: string;
   realm: FractalRealm;
   activeVistaId: string | null;
   onSelectRealm: (id: RealmId) => void;
@@ -42,17 +46,30 @@ interface ControlDockProps {
   gamepad: GamepadConnectionInfo;
   touchPadEnabled: boolean;
   onToggleTouchPad: () => void;
+  frameVisible: boolean;
+  onToggleFrame: () => void;
   autoOrbit: boolean;
   onToggleAutoOrbit: () => void;
   livingDrift: boolean;
   onToggleLivingDrift: () => void;
 }
 
+const DOCK_TABS: readonly {id: DockTab; label: string}[] = [
+  {id: 'realms', label: 'Realms'},
+  {id: 'shape', label: 'Shape'},
+  {id: 'environment', label: 'Atmosphere'},
+  {id: 'controls', label: 'Flight'},
+];
+
 export function ControlDock({
   activeTab,
   onSelectTab,
   collapsed,
   onToggleCollapsed,
+  galleryMode,
+  autoQuiet,
+  showFocusWhisper,
+  accentHex,
   realm,
   activeVistaId,
   onSelectRealm,
@@ -71,6 +88,8 @@ export function ControlDock({
   gamepad,
   touchPadEnabled,
   onToggleTouchPad,
+  frameVisible,
+  onToggleFrame,
   autoOrbit,
   onToggleAutoOrbit,
   livingDrift,
@@ -91,478 +110,355 @@ export function ControlDock({
     });
   };
 
+  const handleTabClick = (tabId: DockTab) => {
+    if (!collapsed && activeTab === tabId) {
+      onToggleCollapsed();
+    } else {
+      onSelectTab(tabId);
+      if (collapsed) {
+        onToggleCollapsed();
+      }
+    }
+  };
+
+  const chromeOpacityClass = galleryMode
+    ? 'opacity-0 pointer-events-none'
+    : collapsed && autoQuiet
+      ? 'opacity-28 hover:opacity-100 focus-within:opacity-100'
+      : 'opacity-100';
+
   return (
-    <div
-      className="fixed bottom-4 sm:bottom-5 left-1/2 z-30 w-[min(860px,calc(100vw-24px))] -translate-x-1/2 pointer-events-none"
-      data-testid="control-dock"
-    >
-      <div className="flex flex-col items-center">
-        {/* Attached Collapse / Expand Toggle */}
-        <button
-          type="button"
-          onClick={onToggleCollapsed}
-          aria-expanded={!collapsed}
-          className="pointer-events-auto mb-2 flex items-center gap-1.5 rounded-lg border border-white/12 px-3.5 py-1.5 text-xs font-medium text-[#cfd7e6] hover:text-white transition-colors duration-150 whitespace-nowrap cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a854]"
+    <>
+      {/* Whisper-soft bottom gradient scrim when drawer is closed so floating text stays crisp over bright surfaces */}
+      {!galleryMode && collapsed && (
+        <div
+          aria-hidden="true"
+          className={`fixed inset-x-0 bottom-0 z-15 h-28 pointer-events-none transition-opacity duration-500 ${
+            autoQuiet ? 'opacity-35' : 'opacity-100'
+          }`}
           style={{
-            backgroundColor: 'rgba(11, 14, 21, 0.88)',
-            boxShadow: '0 4px 16px rgba(0, 0, 0, 0.32)',
+            background:
+              'linear-gradient(0deg, rgba(7, 9, 14, 0.68) 0%, rgba(7, 9, 14, 0.24) 52%, transparent 100%)',
           }}
-        >
-          {collapsed ? (
-            <>
-              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Show Controls</span>
-            </>
-          ) : (
-            <>
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Hide Controls</span>
-            </>
-          )}
-        </button>
+        />
+      )}
 
-        {/* Main Consolidated Bottom Dock */}
-        {!collapsed && (
-          <section
-            aria-label="Fractal world controls"
-            className="pointer-events-auto w-full rounded-xl border border-white/12 p-3.5 sm:p-4"
-            style={{
-              backgroundColor: 'rgba(11, 14, 21, 0.92)',
-              boxShadow: '0 18px 48px rgba(0, 0, 0, 0.5)',
-            }}
-          >
-            {/* Segmented Tab Bar & Flight Hint */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/10 pb-3">
-              <div
-                role="tablist"
-                aria-label="Control categories"
-                className="flex items-center gap-1 rounded-lg bg-[#090c12] p-1 border border-white/8 max-w-full overflow-x-auto"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'realms'}
-                  onClick={() => onSelectTab('realms')}
-                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeTab === 'realms'
-                      ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
-                      : 'text-[#b5bfd1] hover:text-white'
-                  }`}
-                >
-                  Realms
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'shape'}
-                  onClick={() => onSelectTab('shape')}
-                  className={`px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeTab === 'shape'
-                      ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
-                      : 'text-[#b5bfd1] hover:text-white'
-                  }`}
-                >
-                  Shape
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'environment'}
-                  onClick={() => onSelectTab('environment')}
-                  className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeTab === 'environment'
-                      ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
-                      : 'text-[#b5bfd1] hover:text-white'
-                  }`}
-                >
-                  <Sun className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Environment</span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === 'controls'}
-                  onClick={() => onSelectTab('controls')}
-                  className={`flex items-center gap-1.5 px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                    activeTab === 'controls'
-                      ? 'bg-[#e2a854] text-[#0c0e14] font-semibold'
-                      : 'text-[#b5bfd1] hover:text-white'
-                  }`}
-                >
-                  <Gamepad2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Controls</span>
-                </button>
-              </div>
-
-              <div className="hidden lg:block text-[11px] text-[#8f9bb0] font-mono-tabular whitespace-nowrap">
-                {gamepad.connected
-                  ? 'L-Stick Fly · R-Stick Look · LT/RT Dive & Rise · LB/RB Realm'
-                  : 'WASD Fly · Drag Look · Scroll Glide · Space/C Rise & Dive'}
-              </div>
+      <div
+        className={`fixed bottom-5 sm:bottom-7 left-1/2 z-30 w-[min(820px,calc(100vw-32px))] -translate-x-1/2 pointer-events-none transition-opacity duration-500 ${chromeOpacityClass}`}
+        data-testid="control-dock"
+      >
+        <div className="flex flex-col items-center">
+          {/* Ephemeral one-time cinema focus whisper */}
+          {collapsed && showFocusWhisper && !galleryMode && (
+            <div className="mb-2.5 text-[11px] font-mono-tabular tracking-[0.03em] text-[#cfd7e6] hud-text-shadow pointer-events-none">
+              Click any surface to rack cinema focus · Press G for Gallery Mode
             </div>
+          )}
 
-            {/* Tab 1: Fractal Realms & Hand-Scouted Curated Vistas */}
-            {activeTab === 'realms' && (
-              <div className="mt-3.5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                  {FRACTAL_REALMS.map((item) => {
-                    const selected = item.id === realm.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => onSelectRealm(item.id)}
-                        aria-pressed={selected}
-                        className={`group flex flex-col items-start text-left rounded-lg px-3.5 py-2.5 border transition-colors duration-150 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e2a854] ${
-                          selected
-                            ? 'bg-[#19202e] border-[#e2a854]/60 text-white'
-                            : 'bg-[#0d1119] border-white/8 text-[#c3ccdc] hover:bg-[#141a26] hover:text-white'
-                        }`}
-                      >
-                        <span className="font-display text-xs sm:text-[13.5px] leading-tight tracking-[-0.012em] truncate w-full">
-                          {item.name}
-                        </span>
-                        <span className="mt-1 text-[11px] text-[#8a96ab] font-mono-tabular tracking-[0.01em] truncate w-full">
-                          {item.formula}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="mt-2 h-0.5 rounded-full transition-opacity duration-150"
-                          style={{
-                            width: selected ? '100%' : '24px',
-                            backgroundColor: item.accentHex,
-                            opacity: selected ? 1 : 0.45,
-                          }}
-                        />
-                      </button>
-                    );
-                  })}
-                </div>
+          {/* Summoned Smoked-Glass Drawer (zero obstruction until opened) */}
+          {!collapsed && !galleryMode && (
+            <section
+              aria-label="Fractal world controls"
+              className="pointer-events-auto mb-3 w-full rounded-md gallery-glass px-5 py-4 sm:px-6 sm:py-5 drawer-rise"
+            >
+              {/* Quiet Drawer Sub-Header */}
+              <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-3">
+                <span className="font-editorial italic text-[19px] text-[#f4f6fa] leading-none shrink-0">
+                  {activeTab === 'realms'
+                    ? 'Exhibition Plates'
+                    : activeTab === 'shape'
+                      ? 'Geometry & Motion'
+                      : activeTab === 'environment'
+                        ? 'Light, Mineral & Lens'
+                        : 'Flight & Viewfinder'}
+                </span>
 
-                {/* Quiet Curated Vistas bar for the active realm */}
-                <div className="mt-3 pt-2.5 border-t border-white/8 flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11px] font-mono-tabular text-[#7d899f] mr-1">
-                      Vistas
-                    </span>
-                    {getVistasForRealm(realm.id).map((vista) => {
-                      const active = activeVistaId === vista.id;
-                      return (
-                        <button
-                          key={vista.id}
-                          type="button"
-                          onClick={() => onSelectVista(vista)}
-                          aria-pressed={active}
-                          className={`px-2.5 py-1 rounded-md text-xs border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                            active
-                              ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa] font-medium'
-                              : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white hover:bg-[#141a26]'
-                          }`}
-                        >
-                          {vista.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <span className="hidden md:inline text-[11px] font-mono-tabular text-[#7d899f]">
-                    Click any surface to rack cinema focus
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="hidden md:inline text-[11px] font-mono-tabular text-[#8995ab] truncate">
+                    {gamepad.connected
+                      ? 'L-Stick Fly · R-Stick Look · LB/RB Plate'
+                      : 'WASD Fly · Drag Look · Scroll Glide · Space/C Rise & Dive'}
                   </span>
-                </div>
-              </div>
-            )}
-
-            {/* Tab 2: Real-Time Mathematical Shape Controls */}
-            {activeTab === 'shape' && (
-              <div className="mt-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span className="truncate">{realm.paramLabels.power}</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {params.power.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={realm.paramLabels.powerMin}
-                      max={realm.paramLabels.powerMax}
-                      step={0.05}
-                      value={params.power}
-                      onChange={(e) =>
-                        onChangeParams({...params, power: Number(e.target.value)})
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span className="truncate">{realm.paramLabels.scale}</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {params.scale.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={realm.paramLabels.scaleMin}
-                      max={realm.paramLabels.scaleMax}
-                      step={0.02}
-                      value={params.scale}
-                      onChange={(e) =>
-                        onChangeParams({...params, scale: Number(e.target.value)})
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Atmospheric Fog</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {params.fog.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0.04}
-                      max={0.55}
-                      step={0.01}
-                      value={params.fog}
-                      onChange={(e) =>
-                        onChangeParams({...params, fog: Number(e.target.value)})
-                      }
-                    />
-                  </label>
-                </div>
-
-                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/8">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={autoOrbit}
-                      onClick={onToggleAutoOrbit}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                        autoOrbit
-                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
-                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                      }`}
-                    >
-                      Auto-Orbit: {autoOrbit ? 'On' : 'Off'}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      data-testid="living-drift-toggle"
-                      aria-checked={livingDrift}
-                      onClick={onToggleLivingDrift}
-                      title="Slow golden-hour sun sweep and gentle fractal breathing"
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                        livingDrift
-                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
-                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                      }`}
-                    >
-                      Living Drift: {livingDrift ? 'On' : 'Off'}
-                    </button>
-                  </div>
-
                   <button
                     type="button"
-                    onClick={onResetParams}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[#b5bfd1] hover:text-white bg-[#0d1119] hover:bg-[#171e2b] border border-white/10 transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                    onClick={onToggleCollapsed}
+                    aria-label="Close control drawer (H)"
+                    title="Close drawer (H)"
+                    className="flex h-7 w-7 items-center justify-center rounded-sm text-[#9aa6bc] hover:text-white hover:bg-white/8 transition-colors duration-150 cursor-pointer shrink-0"
                   >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Reset Shape</span>
+                    <X className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
-            )}
 
-            {/* Tab 3: Lighting, Surface Texture & Color Environment Variables */}
-            {activeTab === 'environment' && (
-              <div className="mt-3 space-y-3 max-h-[54vh] overflow-y-auto pr-0.5">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2.5">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Sun Azimuth</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {Math.round(environment.sunAzimuth)}°
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={-180}
-                      max={180}
-                      step={2}
-                      value={environment.sunAzimuth}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          sunAzimuth: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Sun Elevation</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {Math.round(environment.sunElevation)}°
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={5}
-                      max={85}
-                      step={1}
-                      value={environment.sunElevation}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          sunElevation: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Sun Intensity</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {environment.keyIntensity.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0.3}
-                      max={2.4}
-                      step={0.05}
-                      value={environment.keyIntensity}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          keyIntensity: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Crevice AO</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {environment.ambientOcclusion.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0}
-                      max={1}
-                      step={0.02}
-                      value={environment.ambientOcclusion}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          ambientOcclusion: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Surface Gloss</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {environment.specular.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0}
-                      max={1.2}
-                      step={0.02}
-                      value={environment.specular}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          specular: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Exposure</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {environment.exposure.toFixed(2)}
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0.6}
-                      max={1.8}
-                      step={0.02}
-                      value={environment.exposure}
-                      onChange={(e) =>
-                        onChangeEnvironment({
-                          ...environment,
-                          exposure: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-
-                {/* Procedural Surface Material & Relief Depth */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-2.5 border-t border-white/8">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {SURFACE_MATERIALS.map((mat) => {
-                      const active = environment.materialId === mat.id;
-                      const label =
-                        mat.id === 'native'
-                          ? `Native (${getRealmNativeMaterialLabel(realm.id)})`
-                          : mat.name;
+              {/* Tab 1: Realms & Curated Vistas */}
+              {activeTab === 'realms' && (
+                <div className="mt-4">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-3">
+                    {FRACTAL_REALMS.map((item) => {
+                      const selected = item.id === realm.id;
                       return (
                         <button
-                          key={mat.id}
+                          key={item.id}
                           type="button"
-                          title={mat.description}
-                          onClick={() =>
-                            onChangeEnvironment({
-                              ...environment,
-                              materialId: mat.id,
-                            })
-                          }
-                          aria-pressed={active}
-                          className={`px-2.5 py-1.5 rounded-md text-xs border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                            active
-                              ? 'bg-[#1c2536] border-[#e2a854]/60 text-white font-medium'
-                              : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
+                          onClick={() => onSelectRealm(item.id)}
+                          aria-pressed={selected}
+                          className={`group relative flex flex-col items-start text-left py-2 px-1 transition-colors duration-150 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 ${
+                            selected ? 'text-[#f4f6fa]' : 'text-[#a5b0c4] hover:text-[#edf1f9]'
                           }`}
+                          style={{outlineColor: accentHex}}
                         >
-                          {label}
+                          <span
+                            className="font-editorial italic text-xs tracking-[0.06em]"
+                            style={{color: selected ? accentHex : '#7d89a0'}}
+                          >
+                            Plate {item.plate}
+                          </span>
+                          <span className="mt-0.5 font-editorial text-[19px] leading-tight truncate w-full">
+                            {item.name}
+                          </span>
+                          <span className="mt-1 text-[10.5px] text-[#7f8ba1] font-mono-tabular truncate w-full">
+                            {item.formula}
+                          </span>
+                          <span
+                            aria-hidden="true"
+                            className="mt-2.5 h-px transition-all duration-300"
+                            style={{
+                              width: selected ? '100%' : '20px',
+                              backgroundColor: selected ? accentHex : 'rgba(255,255,255,0.18)',
+                              opacity: selected ? 0.95 : 0.6,
+                            }}
+                          />
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
-                    <label className="flex flex-col gap-1 sm:w-36 shrink-0">
-                      <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
-                        <span>Surface Relief</span>
-                        <span className="font-mono-tabular text-[#e2a854]">
-                          {Math.round(environment.textureStrength * 100)}%
+                  {/* Curated Vistas Row */}
+                  <div className="mt-3.5 pt-3 border-t border-white/8 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                      <span className="text-[11px] font-mono-tabular text-[#7d899f]">Vistas</span>
+                      {getVistasForRealm(realm.id).map((vista) => {
+                        const active = activeVistaId === vista.id;
+                        return (
+                          <button
+                            key={vista.id}
+                            type="button"
+                            onClick={() => onSelectVista(vista)}
+                            aria-pressed={active}
+                            className={`relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                              active ? 'text-[#f4f6fa] font-medium' : 'text-[#aeb8ca] hover:text-white'
+                            }`}
+                          >
+                            <span>{vista.name}</span>
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
+                              style={{
+                                backgroundColor: accentHex,
+                                opacity: active ? 0.95 : 0,
+                              }}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <span className="hidden md:inline text-[11px] font-mono-tabular text-[#7d899f]">
+                      Click any surface to focus
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 2: Real-Time Mathematical Shape & Living Motion */}
+              {activeTab === 'shape' && (
+                <div className="mt-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span className="truncate">{realm.paramLabels.power}</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {params.power.toFixed(2)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={realm.paramLabels.powerMin}
+                        max={realm.paramLabels.powerMax}
+                        step={0.05}
+                        value={params.power}
+                        onChange={(e) =>
+                          onChangeParams({...params, power: Number(e.target.value)})
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span className="truncate">{realm.paramLabels.scale}</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {params.scale.toFixed(2)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={realm.paramLabels.scaleMin}
+                        max={realm.paramLabels.scaleMax}
+                        step={0.02}
+                        value={params.scale}
+                        onChange={(e) =>
+                          onChangeParams({...params, scale: Number(e.target.value)})
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Atmospheric Fog</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {params.fog.toFixed(2)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0.04}
+                        max={0.55}
+                        step={0.01}
+                        value={params.fog}
+                        onChange={(e) =>
+                          onChangeParams({...params, fog: Number(e.target.value)})
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/8">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoOrbit}
+                        onClick={onToggleAutoOrbit}
+                        className="relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                        style={{color: autoOrbit ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Auto-Orbit ·{' '}
+                        <span style={{color: autoOrbit ? accentHex : '#748096'}}>
+                          {autoOrbit ? 'On' : 'Off'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        data-testid="living-drift-toggle"
+                        aria-checked={livingDrift}
+                        onClick={onToggleLivingDrift}
+                        title="Slow golden-hour sun sweep and gentle fractal breathing"
+                        className="relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                        style={{color: livingDrift ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Living Drift ·{' '}
+                        <span style={{color: livingDrift ? accentHex : '#748096'}}>
+                          {livingDrift ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={onResetParams}
+                      className="flex items-center gap-1.5 py-1 text-xs text-[#9aa6bc] hover:text-white transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      <span>Reset Shape</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Tab 3: Lighting, Mineral Material, Cinema Lens & Color Palettes */}
+              {activeTab === 'environment' && (
+                <div className="mt-4 space-y-4 max-h-[52vh] overflow-y-auto pr-0.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3">
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Sun Azimuth</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {Math.round(environment.sunAzimuth)}°
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={-180}
+                        max={180}
+                        step={2}
+                        value={environment.sunAzimuth}
+                        onChange={(e) =>
+                          onChangeEnvironment({
+                            ...environment,
+                            sunAzimuth: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Sun Elevation</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {Math.round(environment.sunElevation)}°
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={5}
+                        max={85}
+                        step={1}
+                        value={environment.sunElevation}
+                        onChange={(e) =>
+                          onChangeEnvironment({
+                            ...environment,
+                            sunElevation: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Sun Intensity</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {environment.keyIntensity.toFixed(2)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0.3}
+                        max={2.4}
+                        step={0.05}
+                        value={environment.keyIntensity}
+                        onChange={(e) =>
+                          onChangeEnvironment({
+                            ...environment,
+                            keyIntensity: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Crevice AO</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {environment.ambientOcclusion.toFixed(2)}
                         </span>
                       </span>
                       <input
@@ -571,311 +467,444 @@ export function ControlDock({
                         min={0}
                         max={1}
                         step={0.02}
-                        value={environment.textureStrength}
+                        value={environment.ambientOcclusion}
                         onChange={(e) =>
                           onChangeEnvironment({
                             ...environment,
-                            textureStrength: Number(e.target.value),
+                            ambientOcclusion: Number(e.target.value),
                           })
                         }
                       />
                     </label>
 
-                    <label
-                      className="flex flex-col gap-1 sm:w-36 shrink-0"
-                      title="Cinema lens aperture for tap-to-focus depth of field (lower f-stop = deeper bokeh)"
-                    >
-                      <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
-                        <span>Lens Aperture</span>
-                        <span className="font-mono-tabular text-[#e2a854]">
-                          f/{cinemaFocus.fStop.toFixed(1)}
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Surface Gloss</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {environment.specular.toFixed(2)}
                         </span>
                       </span>
                       <input
                         type="range"
-                        data-testid="cinema-aperture-slider"
                         className="fractal-slider w-full"
-                        min={1.4}
-                        max={16}
-                        step={0.2}
-                        value={cinemaFocus.fStop}
+                        min={0}
+                        max={1.2}
+                        step={0.02}
+                        value={environment.specular}
                         onChange={(e) =>
-                          onChangeCinemaFocus({
-                            ...cinemaFocus,
-                            fStop: Number(e.target.value),
+                          onChangeEnvironment({
+                            ...environment,
+                            specular: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Exposure</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {environment.exposure.toFixed(2)}
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0.6}
+                        max={1.8}
+                        step={0.02}
+                        value={environment.exposure}
+                        onChange={(e) =>
+                          onChangeEnvironment({
+                            ...environment,
+                            exposure: Number(e.target.value),
                           })
                         }
                       />
                     </label>
                   </div>
-                </div>
 
-                {/* Curated Palettes & Custom Color Swatches */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-white/8">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {COLOR_PALETTES.map((preset) => {
-                      const active = environment.paletteId === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() => handleSelectPalette(preset.id)}
-                          aria-pressed={active}
-                          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                            active
-                              ? 'bg-[#1c2536] border-[#e2a854]/60 text-white font-medium'
-                              : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                          }`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="h-2.5 w-2.5 rounded-xs border border-white/20 shrink-0"
-                            style={{backgroundColor: preset.colorHighlight}}
-                          />
-                          <span>{preset.name}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3">
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#b5bfd1] cursor-pointer">
-                      <input
-                        type="color"
-                        aria-label="Shadow color"
-                        value={environment.colorShadow}
-                        onChange={(e) => handleColorChange('colorShadow', e.target.value)}
-                        className="h-6 w-6 rounded border border-white/15 bg-transparent cursor-pointer"
-                      />
-                      <span>Shadow</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#b5bfd1] cursor-pointer">
-                      <input
-                        type="color"
-                        aria-label="Midtone color"
-                        value={environment.colorMid}
-                        onChange={(e) => handleColorChange('colorMid', e.target.value)}
-                        className="h-6 w-6 rounded border border-white/15 bg-transparent cursor-pointer"
-                      />
-                      <span>Mid</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#b5bfd1] cursor-pointer">
-                      <input
-                        type="color"
-                        aria-label="Crest highlight color"
-                        value={environment.colorHighlight}
-                        onChange={(e) => handleColorChange('colorHighlight', e.target.value)}
-                        className="h-6 w-6 rounded border border-white/15 bg-transparent cursor-pointer"
-                      />
-                      <span>Crest</span>
-                    </label>
-                    <label className="flex items-center gap-1.5 text-[11px] text-[#b5bfd1] cursor-pointer">
-                      <input
-                        type="color"
-                        aria-label="Sky horizon color"
-                        value={environment.colorSky}
-                        onChange={(e) => handleColorChange('colorSky', e.target.value)}
-                        className="h-6 w-6 rounded border border-white/15 bg-transparent cursor-pointer"
-                      />
-                      <span>Sky</span>
-                    </label>
-
-                    <button
-                      type="button"
-                      onClick={onResetEnvironment}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[#b5bfd1] hover:text-white bg-[#0d1119] hover:bg-[#171e2b] border border-white/10 transition-colors duration-150 whitespace-nowrap cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                      <span>Reset</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Tab 4: Smooth Flight Tuning & Game Controller Support */}
-            {activeTab === 'controls' && (
-              <div className="mt-3.5 space-y-3.5">
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
-                      <span>Flight Speed</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {params.speed.toFixed(2)}×
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0.4}
-                      max={2.4}
-                      step={0.05}
-                      value={params.speed}
-                      onChange={(e) =>
-                        onChangeParams({...params, speed: Number(e.target.value)})
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df] tracking-[0.008em]">
-                      <span>Look Sensitivity</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {flightSettings.lookSensitivity.toFixed(2)}×
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0.4}
-                      max={2.0}
-                      step={0.05}
-                      value={flightSettings.lookSensitivity}
-                      onChange={(e) =>
-                        onChangeFlightSettings({
-                          ...flightSettings,
-                          lookSensitivity: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label className="flex flex-col gap-1.5">
-                    <span className="flex items-center justify-between text-xs text-[#c7d0df]">
-                      <span>Flight Glide</span>
-                      <span className="font-mono-tabular text-[#e2a854]">
-                        {Math.round(flightSettings.smoothness * 100)}%
-                      </span>
-                    </span>
-                    <input
-                      type="range"
-                      className="fractal-slider w-full"
-                      min={0}
-                      max={1}
-                      step={0.02}
-                      value={flightSettings.smoothness}
-                      onChange={(e) =>
-                        onChangeFlightSettings({
-                          ...flightSettings,
-                          smoothness: Number(e.target.value),
-                        })
-                      }
-                    />
-                  </label>
-                </div>
-
-                {/* Flight Toggles & Gamepad Connection Row */}
-                <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2.5 border-t border-white/8">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={autoOrbit}
-                      onClick={onToggleAutoOrbit}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                        autoOrbit
-                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
-                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                      }`}
-                    >
-                      Auto-Orbit: {autoOrbit ? 'On' : 'Off'}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={flightSettings.invertY}
-                      onClick={() =>
-                        onChangeFlightSettings({
-                          ...flightSettings,
-                          invertY: !flightSettings.invertY,
-                        })
-                      }
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                        flightSettings.invertY
-                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
-                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                      }`}
-                    >
-                      Invert Y: {flightSettings.invertY ? 'On' : 'Off'}
-                    </button>
-
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={touchPadEnabled}
-                      onClick={onToggleTouchPad}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                        touchPadEnabled
-                          ? 'bg-[#1c2536] border-[#e2a854]/60 text-[#f4f6fa]'
-                          : 'bg-[#0d1119] border-white/10 text-[#b5bfd1] hover:text-white'
-                      }`}
-                    >
-                      Touch Pad: {touchPadEnabled ? 'On' : 'Off'}
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <div
-                      data-testid="gamepad-status"
-                      className={`flex items-center gap-1.5 text-xs ${
-                        gamepad.connected ? 'text-[#f4f6fa]' : 'text-[#8a96ab]'
-                      }`}
-                    >
-                      <Gamepad2
-                        className={`h-3.5 w-3.5 shrink-0 ${
-                          gamepad.connected ? 'text-[#e2a854]' : 'text-[#6c778b]'
-                        }`}
-                        aria-hidden="true"
-                      />
-                      <span className="truncate max-w-[240px]">
-                        {gamepad.connected ? gamepad.name : 'Press any controller button'}
-                      </span>
+                  {/* Surface Mineral & Cinema Lens Aperture */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-3 border-t border-white/8">
+                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                      {SURFACE_MATERIALS.map((mat) => {
+                        const active = environment.materialId === mat.id;
+                        const label =
+                          mat.id === 'native'
+                            ? `Native (${getRealmNativeMaterialLabel(realm.id)})`
+                            : mat.name;
+                        return (
+                          <button
+                            key={mat.id}
+                            type="button"
+                            title={mat.description}
+                            onClick={() =>
+                              onChangeEnvironment({
+                                ...environment,
+                                materialId: mat.id,
+                              })
+                            }
+                            aria-pressed={active}
+                            className={`relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                              active ? 'text-[#f4f6fa] font-medium' : 'text-[#9aa6bc] hover:text-white'
+                            }`}
+                          >
+                            <span>{label}</span>
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
+                              style={{backgroundColor: accentHex, opacity: active ? 0.95 : 0}}
+                            />
+                          </button>
+                        );
+                      })}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={onResetFlightSettings}
-                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-[#b5bfd1] hover:text-white bg-[#0d1119] hover:bg-[#171e2b] border border-white/10 transition-colors duration-150 whitespace-nowrap cursor-pointer"
-                    >
-                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                      <span>Reset</span>
-                    </button>
-                  </div>
-                </div>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4 shrink-0">
+                      <label className="flex flex-col gap-1 sm:w-32 shrink-0">
+                        <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                          <span>Relief</span>
+                          <span className="font-mono-tabular" style={{color: accentHex}}>
+                            {Math.round(environment.textureStrength * 100)}%
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          className="fractal-slider w-full"
+                          min={0}
+                          max={1}
+                          step={0.02}
+                          value={environment.textureStrength}
+                          onChange={(e) =>
+                            onChangeEnvironment({
+                              ...environment,
+                              textureStrength: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
 
-                {/* Compact Gamepad Mapping Reference */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 rounded-lg bg-[#090c12] border border-white/6 px-3 py-2 text-[11px] font-mono-tabular text-[#9aa5b8]">
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">L-Stick</span> Fly &amp; Strafe
+                      <label
+                        className="flex flex-col gap-1 sm:w-32 shrink-0"
+                        title="Cinema lens aperture for tap-to-focus depth of field"
+                      >
+                        <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                          <span>Aperture</span>
+                          <span className="font-mono-tabular" style={{color: accentHex}}>
+                            f/{cinemaFocus.fStop.toFixed(1)}
+                          </span>
+                        </span>
+                        <input
+                          type="range"
+                          data-testid="cinema-aperture-slider"
+                          className="fractal-slider w-full"
+                          min={1.4}
+                          max={16}
+                          step={0.2}
+                          value={cinemaFocus.fStop}
+                          onChange={(e) =>
+                            onChangeCinemaFocus({
+                              ...cinemaFocus,
+                              fStop: Number(e.target.value),
+                            })
+                          }
+                        />
+                      </label>
+                    </div>
                   </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">R-Stick</span> Smooth Look
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">RT / LT</span> Rise &amp; Dive
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">A / L3</span> Boost
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">LB / RB</span> Switch Realm
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">Y / X</span> Orbit &amp; Dock
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">D-Pad</span> Speed &amp; Palette
-                  </div>
-                  <div className="truncate">
-                    <span className="text-[#e2a854]">View/Menu</span> Reset &amp; Pause
+
+                  {/* Mineral Palettes & Custom Swatches */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/8">
+                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
+                      {COLOR_PALETTES.map((preset) => {
+                        const active = environment.paletteId === preset.id;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            onClick={() => handleSelectPalette(preset.id)}
+                            aria-pressed={active}
+                            className={`relative flex items-center gap-1.5 py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                              active ? 'text-[#f4f6fa] font-medium' : 'text-[#9aa6bc] hover:text-white'
+                            }`}
+                          >
+                            <span
+                              aria-hidden="true"
+                              className="h-2 w-2 rounded-full border border-white/25 shrink-0"
+                              style={{backgroundColor: preset.colorHighlight}}
+                            />
+                            <span>{preset.name}</span>
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
+                              style={{backgroundColor: accentHex, opacity: active ? 0.95 : 0}}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3">
+                      {(
+                        [
+                          ['colorShadow', 'Shadow'],
+                          ['colorMid', 'Mid'],
+                          ['colorHighlight', 'Crest'],
+                          ['colorSky', 'Sky'],
+                        ] as const
+                      ).map(([field, label]) => (
+                        <label
+                          key={field}
+                          className="flex items-center gap-1.5 text-[11px] text-[#9aa6bc] hover:text-white cursor-pointer"
+                        >
+                          <input
+                            type="color"
+                            aria-label={`${label} color`}
+                            value={environment[field]}
+                            onChange={(e) => handleColorChange(field, e.target.value)}
+                            className="h-5 w-5 rounded-xs border border-white/15 bg-transparent cursor-pointer"
+                          />
+                          <span>{label}</span>
+                        </label>
+                      ))}
+
+                      <button
+                        type="button"
+                        onClick={onResetEnvironment}
+                        className="flex items-center gap-1.5 py-1 text-xs text-[#9aa6bc] hover:text-white transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            )}
-          </section>
-        )}
+              )}
+
+              {/* Tab 4: Flight Physics, Viewfinder & Gamepad */}
+              {activeTab === 'controls' && (
+                <div className="mt-4 space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Flight Speed</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {params.speed.toFixed(2)}×
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0.4}
+                        max={2.4}
+                        step={0.05}
+                        value={params.speed}
+                        onChange={(e) =>
+                          onChangeParams({...params, speed: Number(e.target.value)})
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Look Sensitivity</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {flightSettings.lookSensitivity.toFixed(2)}×
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0.4}
+                        max={2.0}
+                        step={0.05}
+                        value={flightSettings.lookSensitivity}
+                        onChange={(e) =>
+                          onChangeFlightSettings({
+                            ...flightSettings,
+                            lookSensitivity: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Flight Glide</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {Math.round(flightSettings.smoothness * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={flightSettings.smoothness}
+                        onChange={(e) =>
+                          onChangeFlightSettings({
+                            ...flightSettings,
+                            smoothness: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+                  </div>
+
+                  {/* Minimal Hairline Toggles & Controller Status */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/8">
+                    <div className="flex flex-wrap items-center gap-4">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={autoOrbit}
+                        onClick={onToggleAutoOrbit}
+                        className="py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                        style={{color: autoOrbit ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Auto-Orbit ·{' '}
+                        <span style={{color: autoOrbit ? accentHex : '#748096'}}>
+                          {autoOrbit ? 'On' : 'Off'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={flightSettings.invertY}
+                        onClick={() =>
+                          onChangeFlightSettings({
+                            ...flightSettings,
+                            invertY: !flightSettings.invertY,
+                          })
+                        }
+                        className="py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                        style={{color: flightSettings.invertY ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Invert Y ·{' '}
+                        <span style={{color: flightSettings.invertY ? accentHex : '#748096'}}>
+                          {flightSettings.invertY ? 'On' : 'Off'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={frameVisible}
+                        onClick={onToggleFrame}
+                        className="py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                        style={{color: frameVisible ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Viewfinder ·{' '}
+                        <span style={{color: frameVisible ? accentHex : '#748096'}}>
+                          {frameVisible ? 'On' : 'Off'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={touchPadEnabled}
+                        onClick={onToggleTouchPad}
+                        className="py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                        style={{color: touchPadEnabled ? '#f4f6fa' : '#9aa6bc'}}
+                      >
+                        Touch Pad ·{' '}
+                        <span style={{color: touchPadEnabled ? accentHex : '#748096'}}>
+                          {touchPadEnabled ? 'On' : 'Off'}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3.5">
+                      <div
+                        data-testid="gamepad-status"
+                        className={`flex items-center gap-1.5 text-xs ${
+                          gamepad.connected ? 'text-[#f4f6fa]' : 'text-[#8490a6]'
+                        }`}
+                      >
+                        <Gamepad2
+                          className="h-3.5 w-3.5 shrink-0"
+                          style={{color: gamepad.connected ? accentHex : '#6c778b'}}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate max-w-[200px]">
+                          {gamepad.connected ? gamepad.name : 'Controller ready'}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={onResetFlightSettings}
+                        className="flex items-center gap-1.5 py-1 text-xs text-[#9aa6bc] hover:text-white transition-colors duration-150 whitespace-nowrap cursor-pointer"
+                      >
+                        <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                        <span>Reset</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Subtle Keyboard & Gamepad Reference Strip */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 border-t border-white/8 pt-3 text-[11px] font-mono-tabular text-[#8e9ab0]">
+                    <div className="truncate">
+                      <span style={{color: accentHex}}>1–4</span> Switch Plate
+                    </div>
+                    <div className="truncate">
+                      <span style={{color: accentHex}}>G / F</span> Gallery &amp; Frame
+                    </div>
+                    <div className="truncate">
+                      <span style={{color: accentHex}}>K / L</span> Postcard &amp; Link
+                    </div>
+                    <div className="truncate">
+                      <span style={{color: accentHex}}>H / R</span> Drawer &amp; Reset
+                    </div>
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* Slim, Airy Borderless Whisper Navigation Strip */}
+          {!galleryMode && (
+            <nav
+              role="tablist"
+              aria-label="Control categories"
+              className="pointer-events-auto flex items-center gap-5 sm:gap-7 px-3 py-1.5 hud-text-shadow"
+            >
+              {DOCK_TABS.map((tab) => {
+                const active = !collapsed && activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => handleTabClick(tab.id)}
+                    className={`relative py-1.5 text-xs tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-4 ${
+                      active
+                        ? 'text-[#f4f6fa] font-medium'
+                        : 'text-[#c2ccdc]/85 hover:text-[#f4f6fa]'
+                    }`}
+                    style={{outlineColor: accentHex}}
+                  >
+                    <span>{tab.label}</span>
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-px transition-all duration-200"
+                      style={{
+                        backgroundColor: accentHex,
+                        opacity: active ? 0.95 : 0,
+                        transform: active ? 'scaleX(1)' : 'scaleX(0.3)',
+                      }}
+                    />
+                  </button>
+                );
+              })}
+            </nav>
+          )}
+        </div>
       </div>
-    </div>
+    </>
   );
 }

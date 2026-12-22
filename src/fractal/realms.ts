@@ -15,6 +15,7 @@ export interface FractalParams {
 
 export interface FractalRealm {
   id: RealmId;
+  plate: 'I' | 'II' | 'III' | 'IV';
   shaderIndex: number;
   name: string;
   subtitle: string;
@@ -40,6 +41,7 @@ export interface FractalRealm {
 export const FRACTAL_REALMS: readonly FractalRealm[] = [
   {
     id: 'mandelbulb',
+    plate: 'I',
     shaderIndex: 0,
     name: 'Mandelbulb Abyss',
     subtitle: 'Eighth-power spherical coral monument in warm twilight haze',
@@ -68,6 +70,7 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
   },
   {
     id: 'menger',
+    plate: 'II',
     shaderIndex: 1,
     name: 'Menger Cathedral',
     subtitle: 'Infinite recursive sandstone colonnades and brass vaults',
@@ -96,6 +99,7 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
   },
   {
     id: 'apollonian',
+    plate: 'III',
     shaderIndex: 2,
     name: 'Apollonian Spires',
     subtitle: 'Sphere-inverted crystalline grotto with teal mineral strata',
@@ -124,6 +128,7 @@ export const FRACTAL_REALMS: readonly FractalRealm[] = [
   },
   {
     id: 'kleinian',
+    plate: 'IV',
     shaderIndex: 3,
     name: 'Kleinian Canyon',
     subtitle: 'Folded Mandelbox basalt terraces and gilded viaducts',
