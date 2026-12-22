@@ -150,7 +150,9 @@ export function ControlDock({
       )}
 
       <div
-        className={`fixed bottom-5 sm:bottom-7 left-1/2 z-30 w-[min(820px,calc(100vw-32px))] -translate-x-1/2 pointer-events-none transition-opacity duration-500 ${chromeOpacityClass}`}
+        className={`fixed bottom-5 sm:bottom-7 inset-x-0 mx-auto z-30 w-[min(820px,calc(100vw-32px))] pointer-events-none ${
+          collapsed ? `transition-opacity duration-500 ${chromeOpacityClass}` : chromeOpacityClass
+        }`}
         data-testid="control-dock"
       >
         <div className="flex flex-col items-center">
@@ -165,8 +167,9 @@ export function ControlDock({
           {!collapsed && !galleryMode && (
             <section
               aria-label="Fractal world controls"
-              className="pointer-events-auto mb-3 w-full rounded-md gallery-glass px-5 py-4 sm:px-6 sm:py-5 drawer-rise"
+              className="pointer-events-auto mb-3 w-full rounded-md gallery-glass px-5 py-4 sm:px-6 sm:py-5"
             >
+              <div className="drawer-rise">
               {/* Quiet Drawer Sub-Header */}
               <div className="flex items-center justify-between gap-4 border-b border-white/10 pb-3">
                 <span className="font-editorial italic text-[19px] text-[#f4f6fa] leading-none shrink-0">
@@ -868,6 +871,7 @@ export function ControlDock({
                   </div>
                 </div>
               )}
+              </div>
             </section>
           )}
 

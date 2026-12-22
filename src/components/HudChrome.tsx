@@ -281,7 +281,7 @@ export function HudChrome({
 
       {/* Subtle hover-reveal exit pill strictly in Gallery Mode */}
       {showTopChrome && galleryMode && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-300">
+        <div className="fixed bottom-4 inset-x-0 mx-auto w-fit z-30 opacity-0 hover:opacity-100 focus-within:opacity-100 transition-opacity duration-300">
           <button
             type="button"
             data-testid="exit-gallery-btn"
