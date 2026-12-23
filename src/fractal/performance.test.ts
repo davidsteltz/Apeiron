@@ -110,4 +110,8 @@ test('buildRenderSignature stays identical when stationary and changes on any vi
     buildRenderSignature(base),
     buildRenderSignature({...base, width: 1024}),
   );
+  assert.notEqual(
+    buildRenderSignature({...base, diveMix: 1, divePhase: 0.1}),
+    buildRenderSignature({...base, diveMix: 1, divePhase: 0.12}),
+  );
 });

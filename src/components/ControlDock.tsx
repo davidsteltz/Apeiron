@@ -1,4 +1,5 @@
 import {Gamepad2, RotateCcw, X} from 'lucide-react';
+import type {MotionMode} from '../fractal/dive';
 import {
   COLOR_PALETTES,
   SURFACE_MATERIALS,
@@ -48,8 +49,8 @@ interface ControlDockProps {
   onToggleTouchPad: () => void;
   frameVisible: boolean;
   onToggleFrame: () => void;
-  autoOrbit: boolean;
-  onToggleAutoOrbit: () => void;
+  motionMode: MotionMode;
+  onChangeMotionMode: (mode: MotionMode) => void;
   livingDrift: boolean;
   onToggleLivingDrift: () => void;
 }
@@ -90,8 +91,8 @@ export function ControlDock({
   onToggleTouchPad,
   frameVisible,
   onToggleFrame,
-  autoOrbit,
-  onToggleAutoOrbit,
+  motionMode,
+  onChangeMotionMode,
   livingDrift,
   onToggleLivingDrift,
 }: ControlDockProps) {
@@ -346,20 +347,45 @@ export function ControlDock({
                   </div>
 
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/8">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autoOrbit}
-                        onClick={onToggleAutoOrbit}
-                        className="relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
-                        style={{color: autoOrbit ? '#f4f6fa' : '#9aa6bc'}}
+                    <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                      <div
+                        className="flex flex-wrap items-center gap-3 text-xs"
+                        role="group"
+                        aria-label="Camera motion mode"
                       >
-                        Auto-Orbit ·{' '}
-                        <span style={{color: autoOrbit ? accentHex : '#748096'}}>
-                          {autoOrbit ? 'On' : 'Off'}
-                        </span>
-                      </button>
+                        <span className="text-[#8e9ab0]">Motion</span>
+                        {(['off', 'orbit', 'dive'] as const).map((item) => {
+                          const active = motionMode === item;
+                          const label =
+                            item === 'off' ? 'Off' : item === 'orbit' ? 'Orbit' : 'Infinite Dive';
+                          return (
+                            <button
+                              key={item}
+                              type="button"
+                              aria-pressed={active}
+                              data-testid={`motion-mode-${item}`}
+                              onClick={() => onChangeMotionMode(item)}
+                              title={
+                                item === 'dive'
+                                  ? 'Endless forward zoom as fractal geometry unfolds (O)'
+                                  : item === 'orbit'
+                                    ? 'Gentle exterior showcase orbit (O)'
+                                    : 'Free manual flight (O)'
+                              }
+                              className={`relative py-1 transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                                active ? 'text-[#f4f6fa] font-medium' : 'text-[#9aa6bc] hover:text-white'
+                              }`}
+                            >
+                              <span>{label}</span>
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
+                                style={{backgroundColor: accentHex, opacity: active ? 0.95 : 0}}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
 
                       <button
                         type="button"
@@ -763,20 +789,37 @@ export function ControlDock({
 
                   {/* Minimal Hairline Toggles & Controller Status */}
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-white/8">
-                    <div className="flex flex-wrap items-center gap-4">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={autoOrbit}
-                        onClick={onToggleAutoOrbit}
-                        className="py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer"
-                        style={{color: autoOrbit ? '#f4f6fa' : '#9aa6bc'}}
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <div
+                        className="flex flex-wrap items-center gap-2.5 text-xs"
+                        role="group"
+                        aria-label="Flight motion mode"
                       >
-                        Auto-Orbit ·{' '}
-                        <span style={{color: autoOrbit ? accentHex : '#748096'}}>
-                          {autoOrbit ? 'On' : 'Off'}
-                        </span>
-                      </button>
+                        <span className="text-[#8e9ab0]">Motion</span>
+                        {(['off', 'orbit', 'dive'] as const).map((item) => {
+                          const active = motionMode === item;
+                          const label =
+                            item === 'off' ? 'Off' : item === 'orbit' ? 'Orbit' : 'Infinite Dive';
+                          return (
+                            <button
+                              key={item}
+                              type="button"
+                              aria-pressed={active}
+                              onClick={() => onChangeMotionMode(item)}
+                              className={`relative py-1 transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                                active ? 'text-[#f4f6fa] font-medium' : 'text-[#9aa6bc] hover:text-white'
+                              }`}
+                            >
+                              <span>{label}</span>
+                              <span
+                                aria-hidden="true"
+                                className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
+                                style={{backgroundColor: accentHex, opacity: active ? 0.95 : 0}}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
 
                       <button
                         type="button"
@@ -857,7 +900,7 @@ export function ControlDock({
                   {/* Subtle Keyboard & Gamepad Reference Strip */}
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1.5 border-t border-white/8 pt-3 text-[11px] font-mono-tabular text-[#8e9ab0]">
                     <div className="truncate">
-                      <span style={{color: accentHex}}>1–4</span> Switch Plate
+                      <span style={{color: accentHex}}>1–4 / O</span> Plate &amp; Motion
                     </div>
                     <div className="truncate">
                       <span style={{color: accentHex}}>G / F</span> Gallery &amp; Frame

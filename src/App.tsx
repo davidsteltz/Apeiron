@@ -17,6 +17,7 @@ import {PostcardModal} from './components/PostcardModal';
 import {RealmCurtain, type RealmCurtainState} from './components/RealmCurtain';
 import {TitleOverlay} from './components/TitleOverlay';
 import {TouchFlightOverlay} from './components/TouchFlightOverlay';
+import {cycleMotionMode, type MotionMode} from './fractal/dive';
 import {
   COLOR_PALETTES,
   applyEnvOverrides,
@@ -93,7 +94,7 @@ export default function App() {
   const [touchPadEnabled, setTouchPadEnabled] = useState<boolean>(() => detectCoarseTouchDevice());
   const touchPadOverrideRef = useRef(false);
 
-  const [autoOrbit, setAutoOrbit] = useState(false);
+  const [motionMode, setMotionMode] = useState<MotionMode>('off');
   const [livingDrift, setLivingDrift] = useState(false);
   const [activeVistaId, setActiveVistaId] = useState<string | null>(null);
   const [dockTab, setDockTab] = useState<DockTab>('realms');
@@ -276,7 +277,7 @@ export default function App() {
 
   const handleSelectVista = useCallback((vista: CuratedVista) => {
     setActiveVistaId(vista.id);
-    setAutoOrbit(false);
+    setMotionMode('off');
     setCinemaFocus((prev) => ({...prev, locked: false}));
     setFocusReticle(null);
     canvasRef.current?.glideToPose(
@@ -284,6 +285,10 @@ export default function App() {
       false,
     );
     fractalAudio.playChime(1.18);
+  }, []);
+
+  const handleCancelMotion = useCallback(() => {
+    setMotionMode('off');
   }, []);
 
   const handleFocusPull = useCallback((event: FocusPullEvent) => {
@@ -430,13 +435,14 @@ export default function App() {
         handleStepRealm(-1);
       }
       if (actions.toggleOrbit) {
-        setAutoOrbit((prev) => !prev);
+        setMotionMode((prev) => cycleMotionMode(prev));
       }
       if (actions.toggleDock) {
         setDockCollapsed((prev) => !prev);
       }
       if (actions.resetCamera) {
         setActiveVistaId(null);
+        setMotionMode('off');
         setCinemaFocus((prev) => ({...prev, locked: false}));
         canvasRef.current?.resetCamera(false);
       }
@@ -544,9 +550,17 @@ export default function App() {
         return;
       }
 
+      if (!e.repeat && e.code === 'KeyO') {
+        e.preventDefault();
+        setMotionMode((prev) => cycleMotionMode(prev));
+        fractalAudio.playChime(1.12);
+        return;
+      }
+
       if (!e.repeat && e.code === 'KeyR') {
         e.preventDefault();
         setActiveVistaId(null);
+        setMotionMode('off');
         setCinemaFocus((prev) => ({...prev, locked: false}));
         canvasRef.current?.resetCamera(false);
         return;
@@ -604,8 +618,9 @@ export default function App() {
         cinemaFocus={cinemaFocus}
         flightSettings={flightSettings}
         mode={capturedPostcard ? 'paused' : mode === 'title' && titleExiting ? 'playing' : mode}
-        autoOrbit={autoOrbit}
+        motionMode={motionMode}
         livingDrift={livingDrift}
+        onCancelMotion={handleCancelMotion}
         onTelemetry={handleTelemetry}
         onFocusPull={handleFocusPull}
         onFocusAutoRelease={handleClearFocus}
@@ -674,6 +689,7 @@ export default function App() {
             onToggleMute={() => setMuted((prev) => !prev)}
             onResetCamera={() => {
               setActiveVistaId(null);
+              setMotionMode('off');
               setCinemaFocus((prev) => ({...prev, locked: false}));
               canvasRef.current?.resetCamera(false);
             }}
@@ -736,8 +752,8 @@ export default function App() {
               onToggleTouchPad={handleToggleTouchPad}
               frameVisible={frameVisible}
               onToggleFrame={() => setFrameVisible((prev) => !prev)}
-              autoOrbit={autoOrbit}
-              onToggleAutoOrbit={() => setAutoOrbit((prev) => !prev)}
+              motionMode={motionMode}
+              onChangeMotionMode={setMotionMode}
               livingDrift={livingDrift}
               onToggleLivingDrift={() => setLivingDrift((prev) => !prev)}
             />

@@ -15,6 +15,16 @@ void main() {
 
 // Shared analytical SDF geometry & single-pass orbit traps compiled cleanly per realm
 const SHARED_SDF_GLSL = `
+uniform float uDiveMix;
+uniform float uDivePhase;
+uniform float uDiveZoom;
+uniform float uDiveOctaves;
+uniform vec3 uDiveAnchor;
+
+float gDivePhase = 0.0;
+float gDiveZoom = 1.0;
+float gDiveOctaves = 8.0;
+
 mat2 rot2(float a) {
   float c = cos(a);
   float s = sin(a);
@@ -93,9 +103,23 @@ float mandelbulbDistGeneral(vec3 p, out float outTrap, bool wantTrap) {
   float power = clamp(uPower, 2.5, 14.0);
   float twist = (uScale - 1.0) * 0.45;
 
+  float maxOct = uDiveMix > 0.001 ? clamp(gDiveOctaves, 2.5, 8.0) : 8.0;
+  int fullOct = int(floor(maxOct));
+  float fracOct = fract(maxOct);
+  int loopEnd = min(8, fullOct + (fracOct > 0.002 ? 1 : 0));
+  float dPrev = 0.0;
+  float trapPrev = 0.0;
+  bool hasPrev = false;
+
   for (int i = 0; i < 8; i++) {
+    if (i >= loopEnd) break;
     r = length(z);
     if (r > 2.2) break;
+    if (i == fullOct && fracOct > 0.002) {
+      dPrev = 0.5 * log(max(r, 1e-4)) * r / max(dr, 1e-4);
+      trapPrev = wantTrap ? clamp(1.0 - exp(-trap * 1.15), 0.0, 1.0) : 0.0;
+      hasPrev = true;
+    }
     float safeR = max(r, 1e-5);
     float theta = acos(clamp(z.y / safeR, -1.0, 1.0));
     float phi = atan(z.z, z.x) + twist * float(i) * 0.12;
@@ -111,12 +135,27 @@ float mandelbulbDistGeneral(vec3 p, out float outTrap, bool wantTrap) {
       trap = min(trap, dot(z, z));
     }
   }
-  outTrap = wantTrap ? clamp(1.0 - exp(-trap * 1.15), 0.0, 1.0) : 0.0;
-  return 0.5 * log(max(r, 1e-4)) * r / max(dr, 1e-4);
+  float rEnd = length(z);
+  float dCurr = 0.5 * log(max(rEnd, 1e-4)) * rEnd / max(dr, 1e-4);
+  float trapCurr = wantTrap ? clamp(1.0 - exp(-trap * 1.15), 0.0, 1.0) : 0.0;
+  if (hasPrev) {
+    outTrap = mix(trapPrev, trapCurr, fracOct);
+    return mix(dPrev, dCurr, fracOct);
+  }
+  outTrap = trapCurr;
+  return dCurr;
 }
 
 float mapDist(vec3 p) {
   float unusedTrap;
+  if (uDiveMix > 0.001) {
+    float zoom = mix(1.0, max(gDiveZoom, 1e-4), uDiveMix);
+    vec3 evalP = mix(p, uDiveAnchor + (p - uDiveAnchor) * gDiveZoom, uDiveMix);
+    if (gDiveOctaves >= 7.99 && abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
+      return mandelbulbDistPow8(evalP, unusedTrap, false) / zoom;
+    }
+    return mandelbulbDistGeneral(evalP, unusedTrap, false) / zoom;
+  }
   if (abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
     return mandelbulbDistPow8(p, unusedTrap, false);
   }
@@ -124,6 +163,14 @@ float mapDist(vec3 p) {
 }
 
 float mapDistWithTrap(vec3 p, out float trap) {
+  if (uDiveMix > 0.001) {
+    float zoom = mix(1.0, max(gDiveZoom, 1e-4), uDiveMix);
+    vec3 evalP = mix(p, uDiveAnchor + (p - uDiveAnchor) * gDiveZoom, uDiveMix);
+    if (gDiveOctaves >= 7.99 && abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
+      return mandelbulbDistPow8(evalP, trap, true) / zoom;
+    }
+    return mandelbulbDistGeneral(evalP, trap, true) / zoom;
+  }
   if (abs(uPower - 8.0) < 0.002 && abs(uScale - 1.0) < 0.002) {
     return mandelbulbDistPow8(p, trap, true);
   }
@@ -143,12 +190,42 @@ float mengerEval(vec3 p, out float outTrap, bool wantTrap) {
   if (abs(twist) > 0.0005) {
     q.xz *= rot2(twist * q.y * 0.45);
   }
-  float d = sdBox(q, vec3(1.12));
-  float s = 1.0;
-  float trap = 1.0;
   float ratio = clamp(uPower, 2.2, 3.8);
 
-  for (int m = 0; m < 5; m++) {
+  if (uDiveMix < 0.001) {
+    float d = sdBox(q, vec3(1.12));
+    float s = 1.0;
+    float trap = 1.0;
+
+    for (int m = 0; m < 5; m++) {
+      vec3 a = mod(q * s, 2.0) - 1.0;
+      s *= ratio;
+      vec3 r = abs(1.0 - 3.0 * abs(a));
+      float da = max(r.x, r.y);
+      float db = max(r.y, r.z);
+      float dc = max(r.z, r.x);
+      float c = (min(da, min(db, dc)) - 1.0) / s;
+      if (c > d) {
+        d = c;
+        if (wantTrap) {
+          trap = min(trap, float(m) * 0.22 + length(a) * 0.25);
+        }
+      }
+    }
+    outTrap = wantTrap ? clamp(trap, 0.0, 1.0) : 0.0;
+    return d;
+  }
+
+  float ph = fract(gDivePhase);
+  float s = mix(1.0, pow(ratio, -ph), uDiveMix);
+  float dCore = -1e4;
+  float c0 = 0.0;
+  float c5 = 0.0;
+  float trap = 1.0;
+  float trap0 = 1.0;
+  float trap5 = 1.0;
+
+  for (int m = 0; m < 6; m++) {
     vec3 a = mod(q * s, 2.0) - 1.0;
     s *= ratio;
     vec3 r = abs(1.0 - 3.0 * abs(a));
@@ -156,14 +233,38 @@ float mengerEval(vec3 p, out float outTrap, bool wantTrap) {
     float db = max(r.y, r.z);
     float dc = max(r.z, r.x);
     float c = (min(da, min(db, dc)) - 1.0) / s;
-    if (c > d) {
-      d = c;
+    float mTrap = max(0.0, float(m) - ph * uDiveMix) * 0.22 + length(a) * 0.25;
+    if (m == 0) {
+      c0 = c;
+      trap0 = mTrap;
+    } else if (m == 5) {
+      c5 = c;
+      trap5 = mTrap;
+    } else if (c > dCore) {
+      dCore = c;
       if (wantTrap) {
-        trap = min(trap, float(m) * 0.22 + length(a) * 0.25);
+        trap = min(trap, mTrap);
       }
     }
   }
-  outTrap = wantTrap ? clamp(trap, 0.0, 1.0) : 0.0;
+
+  float dRoot = mix(sdBox(q, vec3(1.12)), -1e4, uDiveMix);
+  float dBase = max(dRoot, dCore);
+  float w0 = mix(1.0, 1.0 - ph, uDiveMix);
+  float w5 = uDiveMix * ph;
+  float dWith0 = max(dBase, c0);
+  float d1 = mix(dBase, dWith0, w0);
+  float dWith5 = max(d1, c5);
+  float d = mix(d1, dWith5, w5);
+
+  if (wantTrap) {
+    float t0 = c0 > dBase ? min(trap, trap0) : trap;
+    float t1 = mix(trap, t0, w0);
+    float t5 = c5 > d1 ? min(t1, trap5) : t1;
+    outTrap = clamp(mix(t1, t5, w5), 0.0, 1.0);
+  } else {
+    outTrap = 0.0;
+  }
   return d;
 }
 
@@ -180,12 +281,32 @@ float mapDistWithTrap(vec3 p, out float trap) {
 // --- Apollonian Spires ---
 float apollonianEval(vec3 p, out float outTrap, bool wantTrap) {
   vec3 q = p;
+  if (uDiveMix > 0.001) {
+    q.z -= 2.0 * fract(gDivePhase) * uDiveMix;
+  }
   float scale = 1.0;
   float trap = 1e6;
   float invScale = clamp(uPower, 1.05, 1.75);
   float foldBias = clamp(uScale, 0.55, 1.65);
 
+  float dCam = length(p - uCamPos);
+  float targetOct = uDiveMix > 0.001
+    ? mix(7.0, mix(5.35, 7.0, smoothstep(5.4, 1.4, dCam)), uDiveMix)
+    : 7.0;
+  int fullOct = int(floor(targetOct));
+  float fracOct = fract(targetOct);
+  int loopEnd = min(7, fullOct + (fracOct > 0.002 ? 1 : 0));
+  float dPrev = 0.0;
+  float trapPrev = 0.0;
+  bool hasPrev = false;
+
   for (int i = 0; i < 7; i++) {
+    if (i >= loopEnd) break;
+    if (i == fullOct && fracOct > 0.002) {
+      dPrev = 0.24 * abs(q.y) / max(scale, 1e-4);
+      trapPrev = wantTrap ? clamp(trap * 0.8, 0.0, 1.0) : 0.0;
+      hasPrev = true;
+    }
     q = -1.0 + 2.0 * fract(0.5 * q + 0.5);
     q *= foldBias;
     float r2 = dot(q, q);
@@ -196,8 +317,14 @@ float apollonianEval(vec3 p, out float outTrap, bool wantTrap) {
     q *= k;
     scale *= k * foldBias;
   }
-  outTrap = wantTrap ? clamp(trap * 0.8, 0.0, 1.0) : 0.0;
-  return 0.24 * abs(q.y) / max(scale, 1e-4);
+  float dCurr = 0.24 * abs(q.y) / max(scale, 1e-4);
+  float trapCurr = wantTrap ? clamp(trap * 0.8, 0.0, 1.0) : 0.0;
+  if (hasPrev) {
+    outTrap = mix(trapPrev, trapCurr, fracOct);
+    return mix(dPrev, dCurr, fracOct);
+  }
+  outTrap = trapCurr;
+  return dCurr;
 }
 
 float mapDist(vec3 p) {
@@ -212,14 +339,33 @@ float mapDistWithTrap(vec3 p, out float trap) {
 #else
 // --- Kleinian Canyon ---
 float kleinianEval(vec3 p, out float outTrap, bool wantTrap) {
-  vec3 z = p;
+  float zoom = uDiveMix > 0.001 ? mix(1.0, max(gDiveZoom, 1e-4), uDiveMix) : 1.0;
+  vec3 evalP = uDiveMix > 0.001 ? mix(p, uDiveAnchor + (p - uDiveAnchor) * gDiveZoom, uDiveMix) : p;
+  vec3 z = evalP;
   float dr = 1.0;
   float trap = 1e6;
   float boxScale = -clamp(uPower, 1.8, 3.0);
   float absBoxScale = abs(boxScale);
   float foldLimit = clamp(uScale, 0.6, 1.5);
 
+  float maxOct = uDiveMix > 0.001 ? clamp(gDiveOctaves, 3.5, 8.0) : 8.0;
+  int fullOct = int(floor(maxOct));
+  float fracOct = fract(maxOct);
+  int loopEnd = min(8, fullOct + (fracOct > 0.002 ? 1 : 0));
+  float dPrev = 0.0;
+  float trapPrev = 0.0;
+  bool hasPrev = false;
+
   for (int i = 0; i < 8; i++) {
+    if (i >= loopEnd) break;
+    if (i == fullOct && fracOct > 0.002) {
+      dPrev = max(
+        (length(z) - abs(boxScale - 1.0)) / max(abs(dr), 1e-4) - pow(absBoxScale, -float(max(i - 1, 0))),
+        0.0
+      );
+      trapPrev = wantTrap ? clamp(sqrt(trap) * 0.45, 0.0, 1.0) : 0.0;
+      hasPrev = true;
+    }
     z = clamp(z, -foldLimit, foldLimit) * 2.0 - z;
     float r2 = dot(z, z);
     if (wantTrap) {
@@ -233,12 +379,17 @@ float kleinianEval(vec3 p, out float outTrap, bool wantTrap) {
       z *= inv;
       dr *= inv;
     }
-    z = z * boxScale + p;
+    z = z * boxScale + evalP;
     dr = dr * absBoxScale + 1.0;
   }
-  outTrap = wantTrap ? clamp(sqrt(trap) * 0.45, 0.0, 1.0) : 0.0;
-  float d = (length(z) - abs(boxScale - 1.0)) / max(abs(dr), 1e-4) - pow(absBoxScale, -7.0);
-  return max(d, 0.0);
+  float dCurr = max(
+    (length(z) - abs(boxScale - 1.0)) / max(abs(dr), 1e-4) - pow(absBoxScale, -float(max(loopEnd - 1, 0))),
+    0.0
+  );
+  float trapCurr = wantTrap ? clamp(sqrt(trap) * 0.45, 0.0, 1.0) : 0.0;
+  float rawDist = hasPrev ? mix(dPrev, dCurr, fracOct) : dCurr;
+  outTrap = hasPrev ? mix(trapPrev, trapCurr, fracOct) : trapCurr;
+  return rawDist / zoom;
 }
 
 float mapDist(vec3 p) {
@@ -270,6 +421,10 @@ uniform int uMaxSteps;
 ${SHARED_SDF_GLSL}
 
 void main() {
+  gDivePhase = uDivePhase;
+  gDiveZoom = uDiveZoom;
+  gDiveOctaves = uDiveOctaves;
+
   vec2 fragCoord = vUv * uResolution;
   float minRes = min(uResolution.x, uResolution.y);
   vec2 uv = (fragCoord - 0.5 * uResolution) / minRes;
@@ -284,13 +439,15 @@ void main() {
   bool shouldMarch = true;
 
   #if REALM_ID == 0 || REALM_ID == 1
-  vec2 bHit = intersectBoundingSphere(ro, rd, 2.05);
-  if (bHit.y < 0.0) {
-    shouldMarch = false;
-    t = FAR_DIST;
-  } else {
-    t = max(0.0, bHit.x);
-    maxDist = min(maxDist, bHit.y);
+  if (uDiveMix < 0.001) {
+    vec2 bHit = intersectBoundingSphere(ro, rd, 2.05);
+    if (bHit.y < 0.0) {
+      shouldMarch = false;
+      t = FAR_DIST;
+    } else {
+      t = max(0.0, bHit.x);
+      maxDist = min(maxDist, bHit.y);
+    }
   }
   #endif
 
@@ -399,6 +556,9 @@ uniform vec2 uJitter;
 uniform vec2 uApertureOffset;
 uniform float uDofAperture;
 uniform float uFocusDist;
+uniform float uDiveCrossfade;
+uniform float uDiveNextZoom;
+uniform float uDiveNextOctaves;
 
 ${SHARED_SDF_GLSL}
 
@@ -777,11 +937,75 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   float bumpEps = max(0.0038, t * pixelCone * 1.85) * realmTexScale;
   vec4 aux;
   vec4 unusedAux;
-  float h0 = sampleSurfaceHeight(tp, n, aux, true);
-  float hx = sampleSurfaceHeight(tp + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false);
-  float hy = sampleSurfaceHeight(tp + vec3(0.0, bumpEps, 0.0), n, unusedAux, false);
-  float hz = sampleSurfaceHeight(tp + vec3(0.0, 0.0, bumpEps), n, unusedAux, false);
-  vec3 grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+  float h0;
+  vec3 grad;
+
+  if (uDiveMix > 0.001) {
+    float ph = fract(gDivePhase);
+    #if REALM_ID == 1
+    float ratio = clamp(uPower, 2.2, 3.8);
+    float s0 = pow(ratio, -ph);
+    float s1 = s0 * ratio;
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tp * s0, n, aux0, true);
+    float hB = sampleSurfaceHeight(tp * s1, n, aux1, true);
+    aux = mix(aux0, aux1, ph);
+    h0 = mix(hA, hB, ph);
+    vec3 tpGrad = tp * s0;
+    float hx = sampleSurfaceHeight(tpGrad + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false);
+    float hy = sampleSurfaceHeight(tpGrad + vec3(0.0, bumpEps, 0.0), n, unusedAux, false);
+    float hz = sampleSurfaceHeight(tpGrad + vec3(0.0, 0.0, bumpEps), n, unusedAux, false);
+    grad = vec3(hx - hA, hy - hA, hz - hA) / max(bumpEps, 1e-5);
+    #elif REALM_ID == 2
+    vec3 tpA = tp - vec3(0.0, 0.0, 2.0 * ph * realmTexScale);
+    vec3 tpB = tp - vec3(0.0, 0.0, 2.0 * (ph - 1.0) * realmTexScale);
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tpA, n, aux0, true);
+    float hB = sampleSurfaceHeight(tpB, n, aux1, true);
+    aux = mix(aux0, aux1, ph);
+    h0 = mix(hA, hB, ph);
+    float hx = mix(
+      sampleSurfaceHeight(tpA + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hy = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, bumpEps, 0.0), n, unusedAux, false),
+      ph
+    );
+    float hz = mix(
+      sampleSurfaceHeight(tpA + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      sampleSurfaceHeight(tpB + vec3(0.0, 0.0, bumpEps), n, unusedAux, false),
+      ph
+    );
+    grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+    #else
+    float logOct = max(-log2(max(gDiveZoom, 1e-4)), 0.0);
+    float fOct = fract(logOct);
+    float s0 = pow(2.0, floor(logOct));
+    vec3 tp0 = (uDiveAnchor + (p - uDiveAnchor) * gDiveZoom) * realmTexScale * s0;
+    vec3 tp1 = tp0 * 2.0;
+    vec4 aux0;
+    vec4 aux1;
+    float hA = sampleSurfaceHeight(tp0, n, aux0, true);
+    float hB = sampleSurfaceHeight(tp1, n, aux1, true);
+    aux = mix(aux0, aux1, fOct);
+    h0 = mix(hA, hB, fOct);
+    float hx = sampleSurfaceHeight(tp0 + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false);
+    float hy = sampleSurfaceHeight(tp0 + vec3(0.0, bumpEps, 0.0), n, unusedAux, false);
+    float hz = sampleSurfaceHeight(tp0 + vec3(0.0, 0.0, bumpEps), n, unusedAux, false);
+    grad = vec3(hx - hA, hy - hA, hz - hA) / max(bumpEps, 1e-5);
+    #endif
+  } else {
+    h0 = sampleSurfaceHeight(tp, n, aux, true);
+    float hx = sampleSurfaceHeight(tp + vec3(bumpEps, 0.0, 0.0), n, unusedAux, false);
+    float hy = sampleSurfaceHeight(tp + vec3(0.0, bumpEps, 0.0), n, unusedAux, false);
+    float hz = sampleSurfaceHeight(tp + vec3(0.0, 0.0, bumpEps), n, unusedAux, false);
+    grad = vec3(hx - h0, hy - h0, hz - h0) / max(bumpEps, 1e-5);
+  }
   float gradLen = length(grad);
   if (gradLen > 38.0) {
     grad *= 38.0 / gradLen;
@@ -945,59 +1169,30 @@ float sampleVolumetricScatter(vec3 ro, vec3 rd, float maxT, vec3 sunDir, float d
   #endif
 }
 
-void main() {
-  vec2 prevUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
-
-  // Single texture fetch against pre-dilated 3x3 minimum quarter-res depth pre-pass
-  float minPreDepth = 0.0;
-  bool hasPreDepth = false;
-  if (uUseDepthPrepass == 1 && uDofAperture <= 0.003) {
-    vec2 dUv = clamp(vUv * uDepthUvScale, vec2(0.0), uDepthUvMax);
-    minPreDepth = decodeDepthRG(texture(uDepthTex, dUv).rg);
-    hasPreDepth = true;
-    // Fast-path: pure sky pixels converge identically at sample 0 when DoF is off
-    if (uSampleIndex > 0 && uBlendWeight < 0.999 && minPreDepth >= FAR_DIST - 0.02) {
-      outColor = texture(uPrevAccum, prevUv);
-      return;
-    }
-  }
-
-  vec2 fragCoord = vUv * uResolution + uJitter;
-  float minRes = min(uResolution.x, uResolution.y);
-  vec2 uv = (fragCoord - 0.5 * uResolution) / minRes;
-
-  float fov = 1.25;
-  vec3 ro = uCamPos;
-  vec3 rd = normalize(uCamForward * fov + uCamRight * uv.x + uCamUp * uv.y);
-
-  // Automatic subtle macro Depth-of-Field thin-lens aperture ray shift
-  if (uDofAperture > 0.0001) {
-    vec3 focalPoint = ro + rd * uFocusDist;
-    vec3 lensOffset = (uCamRight * uApertureOffset.x + uCamUp * uApertureOffset.y) * uDofAperture;
-    ro += lensOffset;
-    rd = normalize(focalPoint - ro);
-  }
-
-  PaletteLinear pal;
-  pal.shadow = srgbToLinear(uColorShadow);
-  pal.mid = srgbToLinear(uColorMid);
-  pal.highlight = srgbToLinear(uColorHighlight);
-  pal.sky = srgbToLinear(uColorSky);
-
-  vec3 sunDir = normalize(uSunDir);
-  float dither = ign(vUv * uResolution, uSampleIndex);
-
+vec3 renderSceneLayer(
+  vec3 ro,
+  vec3 rd,
+  PaletteLinear pal,
+  vec3 sunDir,
+  vec3 sunColor,
+  float dither,
+  float pixelCone,
+  bool hasPreDepth,
+  float minPreDepth
+) {
   float t = 0.0;
   float maxDist = FAR_DIST;
   bool shouldMarch = true;
 
   #if REALM_ID == 0 || REALM_ID == 1
-  vec2 bHit = intersectBoundingSphere(ro, rd, 2.05);
-  if (bHit.y < 0.0) {
-    shouldMarch = false;
-  } else {
-    t = max(0.0, bHit.x);
-    maxDist = min(maxDist, bHit.y);
+  if (uDiveMix < 0.001) {
+    vec2 bHit = intersectBoundingSphere(ro, rd, 2.05);
+    if (bHit.y < 0.0) {
+      shouldMarch = false;
+    } else {
+      t = max(0.0, bHit.x);
+      maxDist = min(maxDist, bHit.y);
+    }
   }
   #endif
 
@@ -1013,11 +1208,11 @@ void main() {
 
   bool hit = false;
   int stepsUsed = 0;
-  float pixelCone = 0.72 / max(minRes, 1.0);
 
   // Enhanced Sphere Tracing (over-relaxation in empty air + safe rollback + crisp precision close-up)
   if (shouldMarch) {
-    float omega = 1.18;
+    bool isBudding = uDiveMix > 0.001 && fract(gDiveOctaves) > 0.01;
+    float omega = isBudding ? 1.0 : 1.18;
     float prevD = 0.0;
     float prevStep = 0.0;
     for (int i = 0; i < 110; i++) {
@@ -1037,7 +1232,7 @@ void main() {
         hit = true;
         break;
       }
-      float stepMult = d > 0.018 ? omega : 0.90;
+      float stepMult = isBudding ? 0.74 : (d > 0.018 ? omega : 0.90);
       float stepLen = d * stepMult;
       t += stepLen;
       prevD = d;
@@ -1047,7 +1242,6 @@ void main() {
   }
 
   vec3 col;
-  vec3 sunColor = mix(vec3(1.0, 0.78, 0.52), pal.highlight * 1.35 + vec3(0.18), 0.32);
 
   if (!hit) {
     // Only evaluate high-altitude fbm2D cirrus clouds on actual open-sky pixels
@@ -1160,6 +1354,68 @@ void main() {
     float godRay = sampleVolumetricScatter(ro, rd, t, sunDir, dither);
     col += sunColor * godRay * (0.045 + 0.14 * miePhase) * clamp(uKeyIntensity * 0.6, 0.25, 1.4) * clamp(fogDensity * 3.8, 0.35, 1.15);
   }
+
+  return col;
+}
+
+void main() {
+  gDivePhase = uDivePhase;
+  gDiveZoom = uDiveZoom;
+  gDiveOctaves = uDiveOctaves;
+
+  vec2 prevUv = clamp(vUv * uAccumUvScale, vec2(0.0), uAccumUvMax);
+
+  // Single texture fetch against pre-dilated 3x3 minimum quarter-res depth pre-pass
+  float minPreDepth = 0.0;
+  bool hasPreDepth = false;
+  if (uUseDepthPrepass == 1 && uDofAperture <= 0.003) {
+    vec2 dUv = clamp(vUv * uDepthUvScale, vec2(0.0), uDepthUvMax);
+    minPreDepth = decodeDepthRG(texture(uDepthTex, dUv).rg);
+    hasPreDepth = true;
+    // Fast-path: pure sky pixels converge identically at sample 0 when DoF is off
+    if (uSampleIndex > 0 && uBlendWeight < 0.999 && minPreDepth >= FAR_DIST - 0.02) {
+      outColor = texture(uPrevAccum, prevUv);
+      return;
+    }
+  }
+
+  vec2 fragCoord = vUv * uResolution + uJitter;
+  float minRes = min(uResolution.x, uResolution.y);
+  vec2 uv = (fragCoord - 0.5 * uResolution) / minRes;
+
+  float fov = 1.25;
+  vec3 ro = uCamPos;
+  vec3 rd = normalize(uCamForward * fov + uCamRight * uv.x + uCamUp * uv.y);
+
+  // Automatic subtle macro Depth-of-Field thin-lens aperture ray shift
+  if (uDofAperture > 0.0001) {
+    vec3 focalPoint = ro + rd * uFocusDist;
+    vec3 lensOffset = (uCamRight * uApertureOffset.x + uCamUp * uApertureOffset.y) * uDofAperture;
+    ro += lensOffset;
+    rd = normalize(focalPoint - ro);
+  }
+
+  PaletteLinear pal;
+  pal.shadow = srgbToLinear(uColorShadow);
+  pal.mid = srgbToLinear(uColorMid);
+  pal.highlight = srgbToLinear(uColorHighlight);
+  pal.sky = srgbToLinear(uColorSky);
+
+  vec3 sunDir = normalize(uSunDir);
+  float dither = ign(vUv * uResolution, uSampleIndex);
+  float pixelCone = 0.72 / max(minRes, 1.0);
+  vec3 sunColor = mix(vec3(1.0, 0.78, 0.52), pal.highlight * 1.35 + vec3(0.18), 0.32);
+
+  vec3 col = renderSceneLayer(ro, rd, pal, sunDir, sunColor, dither, pixelCone, hasPreDepth, minPreDepth);
+  #if REALM_ID == 0 || REALM_ID == 3
+  if (uDiveMix > 0.001 && uDiveCrossfade > 0.002) {
+    gDivePhase = uDivePhase - 1.0;
+    gDiveZoom = uDiveNextZoom;
+    gDiveOctaves = uDiveNextOctaves;
+    vec3 colNext = renderSceneLayer(ro, rd, pal, sunDir, sunColor, dither, pixelCone, false, 0.0);
+    col = mix(col, colNext, clamp(uDiveCrossfade, 0.0, 1.0));
+  }
+  #endif
 
   // Progressive linear HDR accumulation blend with soft specular firefly suppression on DoF samples
   vec3 finalLinear = max(col, vec3(0.0));

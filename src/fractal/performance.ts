@@ -154,6 +154,11 @@ export interface RenderSignatureInput {
   focusLocked?: boolean;
   focusDist?: number;
   fStop?: number;
+  diveMix?: number;
+  divePhase?: number;
+  diveZoom?: number;
+  diveOctaves?: number;
+  diveCrossfade?: number;
 }
 
 /**
@@ -161,6 +166,7 @@ export interface RenderSignatureInput {
  * When unchanged across consecutive ticks, we can skip GPU raymarching completely.
  */
 export function buildRenderSignature(input: RenderSignatureInput): string {
+  const diveActive = (input.diveMix ?? 0) > 0.001;
   return [
     input.realmId,
     input.width,
@@ -189,5 +195,10 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.focusLocked ? '1' : '0',
     (input.focusDist ?? 0).toFixed(3),
     (input.fStop ?? 0).toFixed(2),
+    diveActive ? (input.diveMix ?? 0).toFixed(3) : '0',
+    diveActive ? (input.divePhase ?? 0).toFixed(5) : '0',
+    diveActive ? (input.diveZoom ?? 1).toFixed(5) : '1',
+    diveActive ? (input.diveOctaves ?? 8).toFixed(3) : '8',
+    diveActive ? (input.diveCrossfade ?? 0).toFixed(4) : '0',
   ].join('|');
 }

@@ -1,4 +1,11 @@
 import {forwardRef, useEffect, useImperativeHandle, useRef, useState} from 'react';
+import {
+  computeInfiniteDiveState,
+  INACTIVE_DIVE_STATE,
+  resolveDiveExitPose,
+  type DiveFrameState,
+  type MotionMode,
+} from '../fractal/dive';
 import {computeLivingDrift} from '../fractal/drift';
 import {
   hexToRgb01,
@@ -107,8 +114,9 @@ interface FractalCanvasProps {
   cinemaFocus: CinemaFocusState;
   flightSettings: FlightSettings;
   mode: 'title' | 'playing' | 'paused';
-  autoOrbit: boolean;
+  motionMode: MotionMode;
   livingDrift: boolean;
+  onCancelMotion?: () => void;
   onTelemetry?: (telemetry: CameraTelemetry) => void;
   onFocusPull?: (event: FocusPullEvent) => void;
   onFocusAutoRelease?: () => void;
@@ -129,6 +137,11 @@ interface CompiledDepthProgram {
   locPower: WebGLUniformLocation | null;
   locScale: WebGLUniformLocation | null;
   locMaxSteps: WebGLUniformLocation | null;
+  locDiveMix: WebGLUniformLocation | null;
+  locDivePhase: WebGLUniformLocation | null;
+  locDiveZoom: WebGLUniformLocation | null;
+  locDiveOctaves: WebGLUniformLocation | null;
+  locDiveAnchor: WebGLUniformLocation | null;
 }
 
 interface CompiledDepthDilateProgram {
@@ -173,6 +186,14 @@ interface CompiledMainProgram {
   locApertureOffset: WebGLUniformLocation | null;
   locDofAperture: WebGLUniformLocation | null;
   locFocusDist: WebGLUniformLocation | null;
+  locDiveMix: WebGLUniformLocation | null;
+  locDivePhase: WebGLUniformLocation | null;
+  locDiveZoom: WebGLUniformLocation | null;
+  locDiveOctaves: WebGLUniformLocation | null;
+  locDiveAnchor: WebGLUniformLocation | null;
+  locDiveCrossfade: WebGLUniformLocation | null;
+  locDiveNextZoom: WebGLUniformLocation | null;
+  locDiveNextOctaves: WebGLUniformLocation | null;
   lastStaticSig: string;
   samplersBound: boolean;
 }
@@ -258,6 +279,11 @@ function buildDepthProgram(
     locPower: gl.getUniformLocation(program, 'uPower'),
     locScale: gl.getUniformLocation(program, 'uScale'),
     locMaxSteps: gl.getUniformLocation(program, 'uMaxSteps'),
+    locDiveMix: gl.getUniformLocation(program, 'uDiveMix'),
+    locDivePhase: gl.getUniformLocation(program, 'uDivePhase'),
+    locDiveZoom: gl.getUniformLocation(program, 'uDiveZoom'),
+    locDiveOctaves: gl.getUniformLocation(program, 'uDiveOctaves'),
+    locDiveAnchor: gl.getUniformLocation(program, 'uDiveAnchor'),
   };
 }
 
@@ -324,6 +350,14 @@ function buildMainProgram(
     locApertureOffset: gl.getUniformLocation(program, 'uApertureOffset'),
     locDofAperture: gl.getUniformLocation(program, 'uDofAperture'),
     locFocusDist: gl.getUniformLocation(program, 'uFocusDist'),
+    locDiveMix: gl.getUniformLocation(program, 'uDiveMix'),
+    locDivePhase: gl.getUniformLocation(program, 'uDivePhase'),
+    locDiveZoom: gl.getUniformLocation(program, 'uDiveZoom'),
+    locDiveOctaves: gl.getUniformLocation(program, 'uDiveOctaves'),
+    locDiveAnchor: gl.getUniformLocation(program, 'uDiveAnchor'),
+    locDiveCrossfade: gl.getUniformLocation(program, 'uDiveCrossfade'),
+    locDiveNextZoom: gl.getUniformLocation(program, 'uDiveNextZoom'),
+    locDiveNextOctaves: gl.getUniformLocation(program, 'uDiveNextOctaves'),
     lastStaticSig: '',
     samplersBound: false,
   };
@@ -409,8 +443,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       cinemaFocus,
       flightSettings,
       mode,
-      autoOrbit,
+      motionMode,
       livingDrift,
+      onCancelMotion,
       onTelemetry,
       onFocusPull,
       onFocusAutoRelease,
@@ -433,8 +468,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       cinemaFocus,
       flightSettings,
       mode,
-      autoOrbit,
+      motionMode,
       livingDrift,
+      onCancelMotion,
       onTelemetry,
       onFocusPull,
       onFocusAutoRelease,
@@ -451,8 +487,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       cinemaFocus,
       flightSettings,
       mode,
-      autoOrbit,
+      motionMode,
       livingDrift,
+      onCancelMotion,
       onTelemetry,
       onFocusPull,
       onFocusAutoRelease,
@@ -494,6 +531,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
     // Live drifted parameters (updated at 60fps when Living Drift is active without React state churn)
     const driftTimeRef = useRef<number>(0);
     const effectivePowerRef = useRef<number>(params.power);
+    // Infinite Dive state (phase, exponential zoom, and smooth entry/exit blend)
+    const diveTimeRef = useRef<number>(0);
+    const diveMixRef = useRef<number>(0);
+    const diveStateRef = useRef<DiveFrameState>(INACTIVE_DIVE_STATE);
+    const prevMotionModeRef = useRef<MotionMode>(motionMode);
     const captureFnRef = useRef<(() => HTMLCanvasElement | null) | null>(null);
 
     // Reset camera cleanly when switching fractal realms
@@ -501,11 +543,28 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       if (lastRealmRef.current !== realmId) {
         lastRealmRef.current = realmId;
         const realm = getRealmById(realmId);
-        cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
         pointerPendingRef.current = {yaw: 0, pitch: 0};
         wheelPendingRef.current = 0;
         touchPanPendingRef.current = {right: 0, up: 0};
         glideTargetRef.current = {active: false, remaining: 0, target: null};
+        if (propsRef.current.motionMode === 'dive') {
+          diveTimeRef.current = 0;
+          diveMixRef.current = 1;
+          const initialDive = computeInfiniteDiveState(realmId, 0, propsRef.current.params, 1);
+          diveStateRef.current = initialDive;
+          const nextCam = createCameraState(
+            initialDive.pose.pos,
+            initialDive.pose.yaw,
+            initialDive.pose.pitch,
+          );
+          nextCam.roll = initialDive.pose.roll;
+          cameraRef.current = nextCam;
+        } else {
+          diveTimeRef.current = 0;
+          diveMixRef.current = 0;
+          diveStateRef.current = INACTIVE_DIVE_STATE;
+          cameraRef.current = createCameraState(realm.spawnPos, realm.spawnYaw, realm.spawnPitch);
+        }
       }
     }, [realmId]);
 
@@ -726,6 +785,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       let activeRenderW = 320;
       let activeRenderH = 180;
 
+      let rendererReady = false;
       const syncFullCanvasSize = () => {
         const rect = canvas.getBoundingClientRect();
         const cssW = Math.max(1, Math.floor(rect.width));
@@ -737,6 +797,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           canvas.width = w;
           canvas.height = h;
           allocateTargets(w, h);
+          if (rendererReady) {
+            drawFrame(false, undefined, true);
+          }
         }
       };
 
@@ -899,25 +962,43 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
             const rect = canvas.getBoundingClientRect();
             const normX = (e.clientX - rect.left) / Math.max(1, rect.width);
             const normY = (e.clientY - rect.top) / Math.max(1, rect.height);
-            const activeParams = {
-              ...propsRef.current.params,
-              power: effectivePowerRef.current,
-            };
-            const hit = raycastFractalSurface(
-              cameraRef.current,
-              normX,
-              normY,
-              rect.width,
-              rect.height,
-              propsRef.current.realmId,
-              activeParams,
-            );
-            propsRef.current.onFocusPull?.({
-              hit: hit.hit,
-              focusDist: hit.distance,
-              screenX: e.clientX,
-              screenY: e.clientY,
-            });
+            const activeDive = diveStateRef.current;
+            if (
+              activeDive.active &&
+              (propsRef.current.realmId === 'mandelbulb' || propsRef.current.realmId === 'kleinian')
+            ) {
+              const distToAnchor = Math.hypot(
+                cameraRef.current.pos.x - activeDive.anchor.x,
+                cameraRef.current.pos.y - activeDive.anchor.y,
+                cameraRef.current.pos.z - activeDive.anchor.z,
+              );
+              propsRef.current.onFocusPull?.({
+                hit: true,
+                focusDist: clamp(distToAnchor * 0.92, 0.35, 6.0),
+                screenX: e.clientX,
+                screenY: e.clientY,
+              });
+            } else {
+              const activeParams = {
+                ...propsRef.current.params,
+                power: effectivePowerRef.current,
+              };
+              const hit = raycastFractalSurface(
+                cameraRef.current,
+                normX,
+                normY,
+                rect.width,
+                rect.height,
+                propsRef.current.realmId,
+                activeParams,
+              );
+              propsRef.current.onFocusPull?.({
+                hit: hit.hit,
+                focusDist: hit.distance,
+                screenX: e.clientX,
+                screenY: e.clientY,
+              });
+            }
           }
         }
         if (tapCandidate?.pointerId === e.pointerId) {
@@ -1039,16 +1120,18 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           environment: activeEnv,
           cinemaFocus: activeFocus,
           livingDrift: isDrift,
+          mode: activeMode,
         } = propsRef.current;
         const realm = getRealmById(activeRealmId);
         const cam = cameraRef.current;
         const materialIndex = resolveMaterialShaderIndex(activeEnv.materialId, activeRealmId);
+        const activeDive = activeMode === 'title' ? INACTIVE_DIVE_STATE : diveStateRef.current;
 
         // Apply serene Living Drift offsets directly at render time (zero React state churn)
         let renderPower = activeParams.power;
         let renderSunAzimuth = activeEnv.sunAzimuth;
         let renderSunElevation = activeEnv.sunElevation;
-        if (isDrift && propsRef.current.mode === 'playing') {
+        if (isDrift && activeMode === 'playing') {
           const drifted = computeLivingDrift(
             driftTimeRef.current,
             activeEnv.sunAzimuth,
@@ -1106,6 +1189,11 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           focusLocked: effectiveFocus.locked,
           focusDist: effectiveFocus.focusDist,
           fStop: effectiveFocus.fStop,
+          diveMix: activeDive.mix,
+          divePhase: activeDive.phase,
+          diveZoom: activeDive.zoomScale,
+          diveOctaves: activeDive.genOctaves,
+          diveCrossfade: activeDive.crossfade,
         });
 
         const sceneChanged = sig !== lastSceneSignature;
@@ -1166,6 +1254,16 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.uniform1f(depthProg.locPower, renderPower);
           gl.uniform1f(depthProg.locScale, activeParams.scale);
           gl.uniform1i(depthProg.locMaxSteps, isSoftwareGl ? 36 : 56);
+          gl.uniform1f(depthProg.locDiveMix, activeDive.mix);
+          gl.uniform1f(depthProg.locDivePhase, activeDive.phase);
+          gl.uniform1f(depthProg.locDiveZoom, activeDive.zoomScale);
+          gl.uniform1f(depthProg.locDiveOctaves, activeDive.genOctaves);
+          gl.uniform3f(
+            depthProg.locDiveAnchor,
+            activeDive.anchor.x,
+            activeDive.anchor.y,
+            activeDive.anchor.z,
+          );
           gl.drawArrays(gl.TRIANGLES, 0, 3);
 
           // Pass 1b: Pre-dilate 3x3 minimum depth once per pose so Pass 2 does 1 fetch instead of 9
@@ -1268,6 +1366,19 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.uniform3f(compiled.locColorMid, cMid[0], cMid[1], cMid[2]);
           gl.uniform3f(compiled.locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);
           gl.uniform3f(compiled.locColorSky, cSky[0], cSky[1], cSky[2]);
+          gl.uniform1f(compiled.locDiveMix, activeDive.mix);
+          gl.uniform1f(compiled.locDivePhase, activeDive.phase);
+          gl.uniform1f(compiled.locDiveZoom, activeDive.zoomScale);
+          gl.uniform1f(compiled.locDiveOctaves, activeDive.genOctaves);
+          gl.uniform3f(
+            compiled.locDiveAnchor,
+            activeDive.anchor.x,
+            activeDive.anchor.y,
+            activeDive.anchor.z,
+          );
+          gl.uniform1f(compiled.locDiveCrossfade, activeDive.crossfade);
+          gl.uniform1f(compiled.locDiveNextZoom, activeDive.nextZoomScale);
+          gl.uniform1f(compiled.locDiveNextOctaves, activeDive.nextOctaves);
           compiled.lastStaticSig = staticKey;
         }
 
@@ -1349,7 +1460,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
         const now = performance.now();
         const frameMs = now - lastTime;
         const instantDt = clamp(frameMs / 1000, 0.001, 0.05);
-        const realDt = clamp(frameMs / 1000, 0.001, 0.25);
+        const realDt = clamp(frameMs / 1000, 0.001, 0.6);
         lastTime = now;
         smoothedDt = isSoftwareGl ? instantDt : smoothedDt + (instantDt - smoothedDt) * 0.28;
         const dt = smoothedDt;
@@ -1359,7 +1470,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           realmId: curRealmId,
           params: curParams,
           flightSettings: curFlight,
-          autoOrbit: isOrbit,
+          motionMode: curMotionMode,
           onTelemetry: telemetryCb,
           onGamepadAction: actionCb,
         } = propsRef.current;
@@ -1402,6 +1513,9 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           if (curMode === 'title') {
             elapsedSim += dt;
             isCameraMoving = true;
+            diveMixRef.current = 0;
+            diveStateRef.current = INACTIVE_DIVE_STATE;
+            prevMotionModeRef.current = 'orbit';
             const orbit = computeOrbitCamera(
               elapsedSim,
               realm.orbitRadius * 1.08,
@@ -1452,6 +1566,13 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
             const hasManualMove =
               hasKeyMove || hasPointerMove || hasTouchFlight || padSample.hasFlightInput;
+            const hasSubstantialManualControl =
+              hasKeyMove ||
+              hasTouchFlight ||
+              padSample.hasFlightInput ||
+              Math.abs(wheelPendingRef.current) > 0.04 ||
+              Math.abs(pointerPendingRef.current.yaw) + Math.abs(pointerPendingRef.current.pitch) >
+                0.014;
 
             const {cinemaFocus: curFocus, livingDrift: isDrift} = propsRef.current;
 
@@ -1485,7 +1606,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                     cameraRef.current.pos.y - anchor.y,
                     cameraRef.current.pos.z - anchor.z,
                   );
-                  if (movedFromAnchor > 0.38) {
+                  if (movedFromAnchor > 0.38 && !diveStateRef.current.active) {
                     focusAnchorPosRef.current = null;
                     propsRef.current.onFocusAutoRelease?.();
                   }
@@ -1501,8 +1622,40 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
               glideTargetRef.current = {active: false, remaining: 0, target: null};
             }
 
+            // Entering or leaving Infinite Dive cleanly (seamless world handoff on exit)
+            const prevMotion = prevMotionModeRef.current;
+            if (curMotionMode === 'dive' && prevMotion !== 'dive') {
+              diveTimeRef.current = 0;
+              diveMixRef.current = 0.02;
+              glideTargetRef.current = {active: false, remaining: 0, target: null};
+            } else if (curMotionMode !== 'dive' && prevMotion === 'dive') {
+              if (diveStateRef.current.active) {
+                const exitPose = resolveDiveExitPose(curRealmId, diveStateRef.current);
+                cameraRef.current = createCameraState(exitPose.pos, exitPose.yaw, exitPose.pitch);
+              }
+              diveMixRef.current = 0;
+              diveStateRef.current = INACTIVE_DIVE_STATE;
+            }
+            prevMotionModeRef.current = curMotionMode;
+
+            // Cancel auto-motion gracefully when the user actively takes flight or drags view
+            let effectiveMotionMode = curMotionMode;
+            if ((curMotionMode === 'dive' || curMotionMode === 'orbit') && hasSubstantialManualControl) {
+              if (curMotionMode === 'dive' && diveStateRef.current.active) {
+                const exitPose = resolveDiveExitPose(curRealmId, diveStateRef.current);
+                cameraRef.current = createCameraState(exitPose.pos, exitPose.yaw, exitPose.pitch);
+                diveMixRef.current = 0;
+                diveStateRef.current = INACTIVE_DIVE_STATE;
+              }
+              effectiveMotionMode = 'off';
+              prevMotionModeRef.current = 'off';
+              propsRef.current.onCancelMotion?.();
+            }
+
             if (glideTargetRef.current.active && glideTargetRef.current.target) {
               isCameraMoving = true;
+              diveMixRef.current = 0;
+              diveStateRef.current = INACTIVE_DIVE_STATE;
               glideTargetRef.current.remaining -= realDt;
               const target = glideTargetRef.current.target;
               cameraRef.current = blendCameraTowards(
@@ -1520,8 +1673,28 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
                 cameraRef.current = createCameraState(target.pos, target.yaw, target.pitch);
                 glideTargetRef.current.active = false;
               }
-            } else if (isOrbit && !hasManualMove) {
+            } else if (effectiveMotionMode === 'dive') {
               isCameraMoving = true;
+              diveTimeRef.current += realDt;
+              const nextMix = damp(diveMixRef.current, 1, 5.2, realDt);
+              diveMixRef.current = nextMix > 0.995 ? 1 : nextMix;
+              const dive = computeInfiniteDiveState(
+                curRealmId,
+                diveTimeRef.current,
+                curParams,
+                diveMixRef.current,
+              );
+              diveStateRef.current = dive;
+              cameraRef.current = blendCameraTowards(
+                cameraRef.current,
+                dive.pose,
+                diveMixRef.current > 0.96 ? 12.0 : 5.2,
+                realDt,
+              );
+            } else if (effectiveMotionMode === 'orbit' && !hasManualMove) {
+              isCameraMoving = true;
+              diveMixRef.current = 0;
+              diveStateRef.current = INACTIVE_DIVE_STATE;
               const orbit = computeOrbitCamera(
                 elapsedSim,
                 realm.orbitRadius,
@@ -1700,6 +1873,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
       };
 
       // Render immediately on first paint so there is never a black frame
+      rendererReady = true;
       drawFrame(false);
       if (isSoftwareGl) {
         afterDraw(tick);

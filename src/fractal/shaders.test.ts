@@ -142,7 +142,9 @@ describe('shader optimizations & algebraic math', () => {
       assert.match(src, /mapDistWithTrap\(/);
       assert.match(src, /getSkyColor\(rd,\s*sunDir,\s*pal,\s*false\)/);
       assert.match(src, /getSkyColor\(rd,\s*sunDir,\s*pal,\s*true\)/);
-      assert.match(src, /vec3 grad = vec3\(hx - h0, hy - h0, hz - h0\) \/ max\(bumpEps, 1e-5\);/);
+      assert.match(src, /grad = vec3\(hx - h0, hy - h0, hz - h0\) \/ max\(bumpEps, 1e-5\);/);
+      assert.match(src, /uniform\s+float\s+uDiveMix;/);
+      assert.match(src, /uniform\s+float\s+uDiveCrossfade;/);
       assert.doesNotMatch(src, /bumpEps \* bumpEps/);
     }
   });
