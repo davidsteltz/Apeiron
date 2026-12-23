@@ -192,9 +192,7 @@ export function renderPostcardCanvas(
   const metaSize = Math.round(14 * scaleFactor);
 
   const trimmedCaption = (metadata.caption ?? '').trim();
-  const titleBaselineY = trimmedCaption
-    ? footerCenterY - Math.round(4 * scaleFactor)
-    : footerCenterY + Math.round(9 * scaleFactor);
+  const titleBaselineY = footerCenterY - Math.round(4 * scaleFactor);
 
   // "Apeiron" + polytonic Greek "ἄπειρον"
   ctx.textAlign = 'left';
@@ -212,9 +210,23 @@ export function renderPostcardCanvas(
   }
   ctx.fillStyle = accentHex;
   ctx.font = `italic 400 ${greekSize}px "Cormorant Garamond", Georgia, serif`;
-  ctx.fillText('ἄπειρον', brandX + titleWidth + Math.round(13 * scaleFactor), titleBaselineY);
+  const greekX = brandX + titleWidth + Math.round(13 * scaleFactor);
+  ctx.fillText('ἄπειρον', greekX, titleBaselineY);
 
   if (trimmedCaption) {
+    // Keep user's italic inscription prominent on line 2 and tuck colophon quietly on line 1
+    const greekWidth = ctx.measureText('ἄπειρον').width;
+    if ('letterSpacing' in ctx) {
+      (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.04em';
+    }
+    ctx.fillStyle = '#7e8aa0';
+    ctx.font = `400 ${Math.round(13 * scaleFactor)}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillText(
+      '·  fractalfold.art',
+      greekX + greekWidth + Math.round(14 * scaleFactor),
+      titleBaselineY - Math.round(1 * scaleFactor),
+    );
+
     if ('letterSpacing' in ctx) {
       (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.005em';
     }
@@ -226,6 +238,14 @@ export function renderPostcardCanvas(
       titleBaselineY + Math.round(24 * scaleFactor),
       Math.max(180, layout.width * 0.48),
     );
+  } else {
+    // Symmetrical 2-line museum colophon mirroring the coordinate stamp on the right
+    if ('letterSpacing' in ctx) {
+      (ctx as CanvasRenderingContext2D & {letterSpacing: string}).letterSpacing = '0.045em';
+    }
+    ctx.fillStyle = '#8490a6';
+    ctx.font = `400 ${metaSize}px "JetBrains Mono", ui-monospace, monospace`;
+    ctx.fillText('fractalfold.art', brandX, footerCenterY + Math.round(22 * scaleFactor));
   }
 
   // Right-aligned Realm & 3D Coordinate Stamp

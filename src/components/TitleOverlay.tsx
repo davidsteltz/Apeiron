@@ -207,15 +207,18 @@ export function TitleOverlay({
         </div>
       </div>
 
-      {/* Single quiet borderless control whisper in bottom safe margin */}
-      <footer className="px-7 sm:px-14 lg:px-20 pb-7 pointer-events-none hud-text-shadow">
-        <p className="text-[11px] text-[#9aa6bc] tracking-[0.02em] font-mono-tabular">
+      {/* Single quiet borderless control whisper + anthology imprint in bottom safe margin */}
+      <footer className="flex items-baseline justify-between gap-6 px-7 sm:px-14 lg:px-20 pb-7 pointer-events-none hud-text-shadow">
+        <p className="text-[11px] text-[#9aa6bc] tracking-[0.02em] font-mono-tabular truncate">
           {gamepadConnected
             ? 'L-Stick Fly · R-Stick Look · LT / RT Dive & Rise · A or Start Explore'
             : touchMode
               ? 'Drag Look · Pinch Fly · Two-Finger Pan · Tap Explore'
               : 'WASD Fly · Drag Look · Scroll Glide · Click Surface Focus · Enter Start'}
         </p>
+        <span className="hidden sm:inline text-[11px] text-[#9aa6bc]/85 tracking-[0.06em] font-mono-tabular shrink-0">
+          fractalfold.art
+        </span>
       </footer>
     </div>
   );
