@@ -5,7 +5,30 @@ export type PalettePresetId =
   | 'sandstone-brass'
   | 'glacial-jade'
   | 'volcanic-copper'
-  | 'alpine-slate';
+  | 'alpine-slate'
+  | 'amethyst-void'
+  | 'emerald-cavern'
+  | 'celestial-pearl'
+  | 'solar-flare';
+
+export type AtmospherePresetId =
+  | 'studio-gallery'
+  | 'golden-hour'
+  | 'abyssal-mist'
+  | 'zenith-stark'
+  | 'twilight-dusk';
+
+export interface AtmospherePreset {
+  id: AtmospherePresetId;
+  name: string;
+  subtitle: string;
+  sunAzimuth: number;       // degrees: -180..180
+  sunElevation: number;     // degrees: 5..85
+  keyIntensity: number;     // 0.3..2.4
+  ambientOcclusion: number; // 0.0..1.0
+  specular: number;         // 0.0..1.2
+  exposure: number;         // 0.6..1.8
+}
 
 export type SurfaceMaterialId =
   | 'native'
@@ -31,6 +54,7 @@ export interface ColorPalettePreset {
 
 export interface EnvironmentSettings {
   paletteId: PalettePresetId | 'custom';
+  atmospherePresetId?: AtmospherePresetId | 'custom';
   materialId: SurfaceMaterialId;
   textureStrength: number;  // 0.0..1.0
   sunAzimuth: number;       // degrees: -180..180
@@ -39,6 +63,8 @@ export interface EnvironmentSettings {
   ambientOcclusion: number; // 0.0..1.0
   specular: number;         // 0.0..1.2
   exposure: number;         // 0.6..1.8
+  patina: number;           // 0.0..1.0 (verdigris / oxidized minerals in crevices)
+  patinaTimelapseSpeed: number; // 0 (off), 1 (1x slow), 5 (5x live), 20 (20x fast)
   colorShadow: string;
   colorMid: string;
   colorHighlight: string;
@@ -149,6 +175,96 @@ export const COLOR_PALETTES: readonly ColorPalettePreset[] = [
     colorHighlight: '#d6e3f0',
     colorSky: '#1c2a3a',
   },
+  {
+    id: 'amethyst-void',
+    name: 'Amethyst Void',
+    colorShadow: '#150f24',
+    colorMid: '#99749b',
+    colorHighlight: '#dec0ee',
+    colorSky: '#221533',
+  },
+  {
+    id: 'emerald-cavern',
+    name: 'Emerald Cavern',
+    colorShadow: '#0d241c',
+    colorMid: '#4b856b',
+    colorHighlight: '#7ae2b7',
+    colorSky: '#122c23',
+  },
+  {
+    id: 'celestial-pearl',
+    name: 'Celestial Pearl',
+    colorShadow: '#1e2229',
+    colorMid: '#8e9aa8',
+    colorHighlight: '#f2f5fa',
+    colorSky: '#1b2029',
+  },
+  {
+    id: 'solar-flare',
+    name: 'Solar Flare',
+    colorShadow: '#1c1514',
+    colorMid: '#a85038',
+    colorHighlight: '#f5b642',
+    colorSky: '#2b1410',
+  },
+];
+
+export const ATMOSPHERE_PRESETS: readonly AtmospherePreset[] = [
+  {
+    id: 'studio-gallery',
+    name: 'Studio Gallery',
+    subtitle: 'Calibrated architectural 3-point daylight',
+    sunAzimuth: 48,
+    sunElevation: 38,
+    keyIntensity: 1.45,
+    ambientOcclusion: 0.72,
+    specular: 0.42,
+    exposure: 1.08,
+  },
+  {
+    id: 'golden-hour',
+    name: 'Golden Hour',
+    subtitle: 'Low warm amber sun with long dramatic rim highlights',
+    sunAzimuth: 48,
+    sunElevation: 13,
+    keyIntensity: 1.85,
+    ambientOcclusion: 0.65,
+    specular: 0.68,
+    exposure: 1.16,
+  },
+  {
+    id: 'abyssal-mist',
+    name: 'Abyssal Mist',
+    subtitle: 'Subdued high ambient haze and deep volumetric depth',
+    sunAzimuth: 0,
+    sunElevation: 52,
+    keyIntensity: 0.85,
+    ambientOcclusion: 0.88,
+    specular: 0.28,
+    exposure: 1.04,
+  },
+  {
+    id: 'zenith-stark',
+    name: 'Zenith High Noon',
+    subtitle: 'Blazing top illumination and razor-sharp contrast',
+    sunAzimuth: 85,
+    sunElevation: 75,
+    keyIntensity: 2.15,
+    ambientOcclusion: 0.76,
+    specular: 0.82,
+    exposure: 0.98,
+  },
+  {
+    id: 'twilight-dusk',
+    name: 'Twilight Dusk',
+    subtitle: 'Ethereal dusk horizon with deep purple luminescence',
+    sunAzimuth: 142,
+    sunElevation: 7,
+    keyIntensity: 0.92,
+    ambientOcclusion: 0.78,
+    specular: 0.54,
+    exposure: 1.28,
+  },
 ];
 
 const REALM_DEFAULT_PALETTE: Record<RealmId, PalettePresetId> = {
@@ -209,10 +325,15 @@ export function getPaletteById(id: PalettePresetId): ColorPalettePreset {
   return COLOR_PALETTES.find((p) => p.id === id) ?? COLOR_PALETTES[0];
 }
 
+export function getAtmospherePresetById(id: AtmospherePresetId): AtmospherePreset {
+  return ATMOSPHERE_PRESETS.find((a) => a.id === id) ?? ATMOSPHERE_PRESETS[0];
+}
+
 export function getDefaultEnvironmentForRealm(realmId: RealmId): EnvironmentSettings {
   const preset = getPaletteById(REALM_DEFAULT_PALETTE[realmId]);
   return {
     paletteId: preset.id,
+    atmospherePresetId: 'studio-gallery',
     materialId: 'native',
     textureStrength: REALM_DEFAULT_TEXTURE[realmId],
     sunAzimuth: 48,
@@ -221,6 +342,8 @@ export function getDefaultEnvironmentForRealm(realmId: RealmId): EnvironmentSett
     ambientOcclusion: 0.72,
     specular: 0.42,
     exposure: 1.08,
+    patina: 0.0,
+    patinaTimelapseSpeed: 0,
     colorShadow: preset.colorShadow,
     colorMid: preset.colorMid,
     colorHighlight: preset.colorHighlight,
@@ -243,12 +366,33 @@ export function applyPalettePreset(
   };
 }
 
+export function applyAtmospherePreset(
+  current: EnvironmentSettings,
+  presetId: AtmospherePresetId,
+): EnvironmentSettings {
+  const preset = getAtmospherePresetById(presetId);
+  return {
+    ...current,
+    atmospherePresetId: preset.id,
+    sunAzimuth: preset.sunAzimuth,
+    sunElevation: preset.sunElevation,
+    keyIntensity: preset.keyIntensity,
+    ambientOcclusion: preset.ambientOcclusion,
+    specular: preset.specular,
+    exposure: preset.exposure,
+  };
+}
+
 const PALETTE_ACCENT_MAP: Record<PalettePresetId, string> = {
   'obsidian-gold': '#e2a854',
   'sandstone-brass': '#dda45e',
   'glacial-jade': '#65cfc6',
   'volcanic-copper': '#e2885c',
   'alpine-slate': '#a8c6e8',
+  'amethyst-void': '#d7aff0',
+  'emerald-cavern': '#6de2b5',
+  'celestial-pearl': '#dce5f2',
+  'solar-flare': '#f5b642',
 };
 
 /**

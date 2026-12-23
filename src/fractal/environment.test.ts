@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyAtmospherePreset,
   applyEnvOverrides,
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
@@ -99,3 +100,17 @@ test('resolveAdaptiveAccentHex harmonizes with palettes and lifts dark custom hi
   const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
   assert.ok(luma >= 0.4, `expected lifted dark custom accent luma >= 0.4, got ${luma}`);
 });
+
+test('applyAtmospherePreset configures sun elevation, intensity, and exposure cleanly', () => {
+  const base = getDefaultEnvironmentForRealm('mandelbulb');
+  const golden = applyAtmospherePreset(base, 'golden-hour');
+  assert.equal(golden.atmospherePresetId, 'golden-hour');
+  assert.equal(golden.sunElevation, 13);
+  assert.equal(golden.keyIntensity, 1.85);
+
+  const mist = applyAtmospherePreset(base, 'abyssal-mist');
+  assert.equal(mist.atmospherePresetId, 'abyssal-mist');
+  assert.equal(mist.ambientOcclusion, 0.88);
+  assert.equal(mist.keyIntensity, 0.85);
+});
+

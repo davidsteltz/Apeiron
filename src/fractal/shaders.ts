@@ -537,6 +537,7 @@ uniform float uKeyIntensity;
 uniform float uAoStrength;
 uniform float uSpecular;
 uniform float uTextureStrength;
+uniform float uPatina;
 uniform vec3 uColorShadow;
 uniform vec3 uColorMid;
 uniform vec3 uColorHighlight;
@@ -1095,6 +1096,31 @@ SurfaceMaterialSample evaluateSurfaceMaterial(
   mat.sssStrength = 0.06;
   mat.sssTint = oreCol;
   #endif
+
+  if (uPatina > 0.001) {
+    float crevice = smoothstep(0.08, -0.42, curvature);
+    float noiseWash = fbm3D(p * 8.5);
+    float patinaMask = clamp((crevice * 0.72 + noiseWash * 0.38) * uPatina * 1.35, 0.0, 1.0);
+    #if MATERIAL_ID == 0
+    vec3 verdigris = mix(vec3(0.08, 0.44, 0.38), vec3(0.24, 0.68, 0.58), noiseWash);
+    mat.albedo = mix(mat.albedo, verdigris, patinaMask * 0.88);
+    mat.roughness = mix(mat.roughness, 0.86, patinaMask * 0.8);
+    mat.metallic = mix(mat.metallic, 0.02, patinaMask * 0.95);
+    #elif MATERIAL_ID == 1
+    vec3 mossWash = mix(vec3(0.09, 0.16, 0.08), vec3(0.22, 0.34, 0.14), noiseWash);
+    mat.albedo = mix(mat.albedo, mossWash, patinaMask * 0.78);
+    mat.roughness = mix(mat.roughness, 0.92, patinaMask * 0.7);
+    #elif MATERIAL_ID == 2
+    vec3 mineralFrost = mix(vec3(0.85, 0.92, 0.95), pal.highlight * 1.15, 0.4);
+    mat.albedo = mix(mat.albedo, mineralFrost, patinaMask * 0.72);
+    mat.roughness = mix(mat.roughness, 0.68, patinaMask * 0.6);
+    #else
+    vec3 rustCrust = mix(vec3(0.38, 0.14, 0.08), vec3(0.68, 0.28, 0.12), noiseWash);
+    mat.albedo = mix(mat.albedo, rustCrust, patinaMask * 0.82);
+    mat.roughness = mix(mat.roughness, 0.88, patinaMask * 0.75);
+    mat.metallic = mix(mat.metallic, 0.04, patinaMask * 0.9);
+    #endif
+  }
 
   return mat;
 }

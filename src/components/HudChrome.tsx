@@ -5,6 +5,7 @@ import {
   EyeOff,
   Frame,
   Gamepad2,
+  HelpCircle,
   Link2,
   Pause,
   RotateCcw,
@@ -36,6 +37,7 @@ interface HudChromeProps {
   onToggleGalleryMode: () => void;
   onToggleMute: () => void;
   onResetCamera: () => void;
+  onOpenShortcuts: () => void;
   onTogglePause: () => void;
   onReturnToTitle: () => void;
 }
@@ -60,6 +62,7 @@ export function HudChrome({
   onToggleGalleryMode,
   onToggleMute,
   onResetCamera,
+  onOpenShortcuts,
   onTogglePause,
   onReturnToTitle,
 }: HudChromeProps) {
@@ -260,6 +263,20 @@ export function HudChrome({
               className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
             >
               <RotateCcw className="h-4 w-4" />
+            </button>
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Controls & shortcuts (?)"
+              title="Controls & shortcuts (?)"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenShortcuts();
+              }}
+              className="flex h-9 w-9 items-center justify-center rounded-sm text-[#dce3ef]/85 hover:text-white hover:bg-white/8 hover:backdrop-blur-md transition-all duration-150 cursor-pointer hud-text-shadow"
+            >
+              <HelpCircle className="h-4 w-4" />
             </button>
 
             <button

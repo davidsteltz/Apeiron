@@ -60,7 +60,7 @@ test('cinema lens fStopToWorldAperture and computeAutoDof produce calibrated sha
 });
 
 test('all curated vistas across every realm are clear of solid fractal geometry', () => {
-  assert.equal(CURATED_VISTAS.length, 12);
+  assert.equal(CURATED_VISTAS.length, 20);
   for (const vista of CURATED_VISTAS) {
     const realm = getRealmById(vista.realmId);
     const clearance = estimateFractalDistance(vista.pos, vista.realmId, realm.defaults);
@@ -69,7 +69,7 @@ test('all curated vistas across every realm are clear of solid fractal geometry'
       `Vista "${vista.name}" (${vista.realmId}) is too close to solid geometry: clearance=${clearance.toFixed(4)}`,
     );
   }
-  assert.equal(getVistasForRealm('apollonian').length, 3);
+  assert.equal(getVistasForRealm('apollonian').length, 5);
 });
 
 test('encodeShareHash and decodeShareHash round-trip scene pose, palette, custom colors, and cinema focus', () => {

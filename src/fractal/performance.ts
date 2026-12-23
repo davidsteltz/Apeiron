@@ -151,6 +151,7 @@ export interface RenderSignatureInput {
   colorMid: string;
   colorHighlight: string;
   colorSky: string;
+  patina?: number;
   focusLocked?: boolean;
   focusDist?: number;
   fStop?: number;
@@ -188,6 +189,7 @@ export function buildRenderSignature(input: RenderSignatureInput): string {
     input.exposure.toFixed(3),
     input.materialIndex,
     input.textureStrength.toFixed(3),
+    input.patina !== undefined ? input.patina.toFixed(3) : '0',
     input.colorShadow,
     input.colorMid,
     input.colorHighlight,

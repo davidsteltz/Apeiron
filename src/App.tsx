@@ -17,9 +17,11 @@ import {PostcardModal} from './components/PostcardModal';
 import {RealmCurtain, type RealmCurtainState} from './components/RealmCurtain';
 import {TitleOverlay} from './components/TitleOverlay';
 import {TouchFlightOverlay} from './components/TouchFlightOverlay';
+import {ShortcutsModal} from './components/ShortcutsModal';
 import {cycleMotionMode, type MotionMode} from './fractal/dive';
 import {
   COLOR_PALETTES,
+  applyAtmospherePreset,
   applyEnvOverrides,
   applyPalettePreset,
   getDefaultEnvironmentForRealm,
@@ -109,6 +111,7 @@ export default function App() {
   const [muted, setMuted] = useState(true);
   const [linkCopied, setLinkCopied] = useState(false);
   const [shutterFlash, setShutterFlash] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [capturedPostcard, setCapturedPostcard] = useState<{
     canvas: HTMLCanvasElement;
     metadata: PostcardMetadata;
@@ -280,6 +283,14 @@ export default function App() {
     setMotionMode('off');
     setCinemaFocus((prev) => ({...prev, locked: false}));
     setFocusReticle(null);
+    if (vista.atmospherePreset) {
+      setEnvironment((prev) => {
+        const withAtm = applyAtmospherePreset(prev, vista.atmospherePreset!);
+        return vista.paletteId ? applyPalettePreset(withAtm, vista.paletteId) : withAtm;
+      });
+    } else if (vista.paletteId) {
+      setEnvironment((prev) => applyPalettePreset(prev, vista.paletteId!));
+    }
     canvasRef.current?.glideToPose(
       {pos: vista.pos, yaw: vista.yaw, pitch: vista.pitch},
       false,
@@ -485,6 +496,10 @@ export default function App() {
 
       if (e.code === 'Escape') {
         e.preventDefault();
+        if (shortcutsOpen) {
+          setShortcutsOpen(false);
+          return;
+        }
         if (galleryMode) {
           setGalleryMode(false);
           return;
@@ -494,6 +509,12 @@ export default function App() {
           return;
         }
         setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'));
+        return;
+      }
+
+      if (!e.repeat && (e.key === '?' || (e.shiftKey && e.code === 'Slash'))) {
+        e.preventDefault();
+        setShortcutsOpen((prev) => !prev);
         return;
       }
 
@@ -693,6 +714,7 @@ export default function App() {
               setCinemaFocus((prev) => ({...prev, locked: false}));
               canvasRef.current?.resetCamera(false);
             }}
+            onOpenShortcuts={() => setShortcutsOpen(true)}
             onTogglePause={() =>
               setMode((prev) => (prev === 'paused' ? 'playing' : 'paused'))
             }
@@ -769,6 +791,17 @@ export default function App() {
               onClose={() => setCapturedPostcard(null)}
             />
           )}
+
+          <ShortcutsModal
+            isOpen={shortcutsOpen && !capturedPostcard}
+            onClose={() => setShortcutsOpen(false)}
+            accentHex={accentHex}
+            flightSettings={flightSettings}
+            onChangeFlightSettings={setFlightSettings}
+            flightSpeed={params.speed}
+            onChangeFlightSpeed={(speed) => setParams((prev) => ({...prev, speed}))}
+            gamepadConnected={gamepad.connected}
+          />
         </>
       )}
     </main>

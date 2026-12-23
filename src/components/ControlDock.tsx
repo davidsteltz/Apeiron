@@ -1,8 +1,10 @@
 import {Gamepad2, RotateCcw, X} from 'lucide-react';
 import type {MotionMode} from '../fractal/dive';
 import {
+  ATMOSPHERE_PRESETS,
   COLOR_PALETTES,
   SURFACE_MATERIALS,
+  applyAtmospherePreset,
   applyPalettePreset,
   getRealmNativeMaterialLabel,
   type EnvironmentSettings,
@@ -19,6 +21,54 @@ import {getVistasForRealm, type CuratedVista} from '../fractal/vistas';
 import type {FlightSettings, GamepadConnectionInfo} from './FractalCanvas';
 
 export type DockTab = 'realms' | 'shape' | 'environment' | 'controls';
+
+interface SculptPreset {
+  id: string;
+  name: string;
+  power: number;
+  scale: number;
+}
+
+function getSculptPresetsForRealm(realmId: RealmId): readonly SculptPreset[] {
+  switch (realmId) {
+    case 'mandelbulb':
+      return [
+        {id: 'chamber', name: 'Chambered', power: 6.2, scale: 1.0},
+        {id: 'classic', name: 'Balanced', power: 8.0, scale: 1.0},
+        {id: 'filigree', name: 'Filigree', power: 10.5, scale: 1.0},
+        {id: 'coral', name: 'Deep Coral', power: 13.0, scale: 1.0},
+      ];
+    case 'menger':
+      return [
+        {id: 'monolith', name: 'Monolith', power: 1.0, scale: 2.7},
+        {id: 'vault', name: 'Vaulted', power: 1.0, scale: 3.0},
+        {id: 'lattice', name: 'Lattice', power: 1.0, scale: 3.25},
+        {id: 'porous', name: 'Honeycomb', power: 1.0, scale: 3.5},
+      ];
+    case 'apollonian':
+      return [
+        {id: 'pure', name: 'Spheres', power: 1.0, scale: 1.0},
+        {id: 'sponge', name: 'Foam', power: 1.15, scale: 1.0},
+        {id: 'bubble', name: 'Veil', power: 1.35, scale: 1.0},
+        {id: 'quantum', name: 'Quantum', power: 1.5, scale: 1.0},
+      ];
+    case 'kleinian':
+    default:
+      return [
+        {id: 'tessellated', name: 'Tessellated', power: 0.8, scale: 0.9},
+        {id: 'vaulted', name: 'Gothic Vault', power: 1.0, scale: 1.0},
+        {id: 'arabesque', name: 'Arabesque', power: 1.3, scale: 1.15},
+        {id: 'hyperbolic', name: 'Hyperbolic', power: 1.6, scale: 1.35},
+      ];
+  }
+}
+
+const DOCK_TABS: readonly {id: DockTab; label: string}[] = [
+  {id: 'realms', label: 'Realms'},
+  {id: 'shape', label: 'Shape'},
+  {id: 'environment', label: 'Atmosphere'},
+  {id: 'controls', label: 'Flight'},
+];
 
 interface ControlDockProps {
   activeTab: DockTab;
@@ -54,13 +104,6 @@ interface ControlDockProps {
   livingDrift: boolean;
   onToggleLivingDrift: () => void;
 }
-
-const DOCK_TABS: readonly {id: DockTab; label: string}[] = [
-  {id: 'realms', label: 'Realms'},
-  {id: 'shape', label: 'Shape'},
-  {id: 'environment', label: 'Atmosphere'},
-  {id: 'controls', label: 'Flight'},
-];
 
 export function ControlDock({
   activeTab,
@@ -250,6 +293,17 @@ export function ControlDock({
                       <span className="text-[11px] font-mono-tabular text-[#7d899f]">Vistas</span>
                       {getVistasForRealm(realm.id).map((vista) => {
                         const active = activeVistaId === vista.id;
+                        const moodLabel = vista.atmospherePreset
+                          ? vista.atmospherePreset === 'golden-hour'
+                            ? 'Sunset'
+                            : vista.atmospherePreset === 'abyssal-mist'
+                              ? 'Mist'
+                              : vista.atmospherePreset === 'zenith-stark'
+                                ? 'Zenith'
+                                : vista.atmospherePreset === 'twilight-dusk'
+                                  ? 'Dusk'
+                                  : 'Studio'
+                          : null;
                         return (
                           <button
                             key={vista.id}
@@ -261,6 +315,14 @@ export function ControlDock({
                             }`}
                           >
                             <span>{vista.name}</span>
+                            {moodLabel && (
+                              <span
+                                className="ml-1 text-[10px] font-mono-tabular opacity-60"
+                                style={{color: active ? accentHex : undefined}}
+                              >
+                                · {moodLabel}
+                              </span>
+                            )}
                             <span
                               aria-hidden="true"
                               className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
@@ -284,6 +346,42 @@ export function ControlDock({
               {/* Tab 2: Real-Time Mathematical Shape & Living Motion */}
               {activeTab === 'shape' && (
                 <div className="mt-4">
+                  {/* Architectural Sculpting Form Presets */}
+                  <div className="mb-4 pb-3 border-b border-white/8 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1.5">
+                      <span className="text-[11px] font-mono-tabular text-[#8e9ab0] mr-1">Sculpt Form</span>
+                      {getSculptPresetsForRealm(realm.id).map((preset) => {
+                        const active =
+                          Math.abs(params.power - preset.power) < 0.18 &&
+                          Math.abs(params.scale - preset.scale) < 0.1;
+                        return (
+                          <button
+                            key={preset.id}
+                            type="button"
+                            aria-pressed={active}
+                            onClick={() =>
+                              onChangeParams({
+                                ...params,
+                                power: preset.power,
+                                scale: preset.scale,
+                              })
+                            }
+                            className={`py-1 px-2.5 text-xs rounded-sm font-mono-tabular transition-colors duration-150 cursor-pointer ${
+                              active
+                                ? 'bg-white/14 text-[#f4f6fa] font-medium'
+                                : 'text-[#9aa6bc] hover:text-white hover:bg-white/6'
+                            }`}
+                          >
+                            <span>{preset.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <span className="text-[10.5px] font-mono-tabular text-[#7d899f] hidden sm:inline">
+                      Morph geometry
+                    </span>
+                  </div>
+
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
                     <label className="flex flex-col gap-1.5">
                       <span className="flex items-center justify-between text-xs text-[#c7d0df]">
@@ -419,6 +517,37 @@ export function ControlDock({
               {/* Tab 3: Lighting, Mineral Material, Cinema Lens & Color Palettes */}
               {activeTab === 'environment' && (
                 <div className="mt-4 space-y-4 max-h-[52vh] overflow-y-auto pr-0.5">
+                  {/* Atmospheric Light Presets */}
+                  <div className="pb-3 border-b border-white/8 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                      <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">Atmosphere</span>
+                      {ATMOSPHERE_PRESETS.map((atm) => {
+                        const active = environment.atmospherePresetId === atm.id;
+                        return (
+                          <button
+                            key={atm.id}
+                            type="button"
+                            title={atm.subtitle}
+                            aria-pressed={active}
+                            onClick={() =>
+                              onChangeEnvironment(applyAtmospherePreset(environment, atm.id))
+                            }
+                            className={`relative py-1 text-xs transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                              active ? 'text-[#f4f6fa] font-medium' : 'text-[#9aa6bc] hover:text-white'
+                            }`}
+                          >
+                            <span>{atm.name}</span>
+                            <span
+                              aria-hidden="true"
+                              className="absolute inset-x-0 bottom-0 h-px transition-opacity duration-200"
+                              style={{backgroundColor: accentHex, opacity: active ? 0.95 : 0}}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-5 gap-y-3">
                     <label className="flex flex-col gap-1">
                       <span className="flex items-center justify-between text-xs text-[#c7d0df]">
@@ -645,6 +774,65 @@ export function ControlDock({
                           }
                         />
                       </label>
+                    </div>
+                  </div>
+
+                  {/* Surface Patina & Geological Aging */}
+                  <div className="pt-3 border-t border-white/8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <label className="flex flex-col gap-1 sm:w-48 shrink-0">
+                      <span className="flex items-center justify-between text-xs text-[#c7d0df]">
+                        <span>Surface Patina</span>
+                        <span className="font-mono-tabular" style={{color: accentHex}}>
+                          {Math.round((environment.patina ?? 0) * 100)}%
+                        </span>
+                      </span>
+                      <input
+                        type="range"
+                        className="fractal-slider w-full"
+                        min={0}
+                        max={1}
+                        step={0.02}
+                        value={environment.patina ?? 0}
+                        onChange={(e) =>
+                          onChangeEnvironment({
+                            ...environment,
+                            patina: Number(e.target.value),
+                          })
+                        }
+                      />
+                    </label>
+
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-mono-tabular text-[#8e9ab0]">Aging Speed</span>
+                      <div className="inline-flex rounded-sm border border-white/10 p-0.5 bg-black/25">
+                        {[
+                          {speed: 0, label: 'Static'},
+                          {speed: 1, label: '1×'},
+                          {speed: 5, label: '5×'},
+                          {speed: 20, label: '20×'},
+                        ].map((rate) => {
+                          const active = (environment.patinaTimelapseSpeed ?? 0) === rate.speed;
+                          return (
+                            <button
+                              key={rate.speed}
+                              type="button"
+                              onClick={() =>
+                                onChangeEnvironment({
+                                  ...environment,
+                                  patinaTimelapseSpeed: rate.speed,
+                                })
+                              }
+                              className={`px-2 py-0.5 text-[11px] font-mono-tabular rounded-xs transition-colors cursor-pointer ${
+                                active
+                                  ? 'bg-white/15 text-white font-medium shadow-xs'
+                                  : 'text-[#8592a8] hover:text-white'
+                              }`}
+                            >
+                              {rate.label}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
 

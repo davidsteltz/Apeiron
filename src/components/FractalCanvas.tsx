@@ -194,6 +194,7 @@ interface CompiledMainProgram {
   locDiveCrossfade: WebGLUniformLocation | null;
   locDiveNextZoom: WebGLUniformLocation | null;
   locDiveNextOctaves: WebGLUniformLocation | null;
+  locPatina: WebGLUniformLocation | null;
   lastStaticSig: string;
   samplersBound: boolean;
 }
@@ -358,6 +359,7 @@ function buildMainProgram(
     locDiveCrossfade: gl.getUniformLocation(program, 'uDiveCrossfade'),
     locDiveNextZoom: gl.getUniformLocation(program, 'uDiveNextZoom'),
     locDiveNextOctaves: gl.getUniformLocation(program, 'uDiveNextOctaves'),
+    locPatina: gl.getUniformLocation(program, 'uPatina'),
     lastStaticSig: '',
     samplersBound: false,
   };
@@ -1182,6 +1184,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           exposure: activeEnv.exposure,
           materialIndex,
           textureStrength: activeEnv.textureStrength,
+          patina: activeEnv.patina ?? 0,
           colorShadow: activeEnv.colorShadow,
           colorMid: activeEnv.colorMid,
           colorHighlight: activeEnv.colorHighlight,
@@ -1362,6 +1365,7 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
           gl.uniform1f(compiled.locAoStrength, activeEnv.ambientOcclusion);
           gl.uniform1f(compiled.locSpecular, activeEnv.specular);
           gl.uniform1f(compiled.locTextureStrength, activeEnv.textureStrength);
+          gl.uniform1f(compiled.locPatina, activeEnv.patina ?? 0);
           gl.uniform3f(compiled.locColorShadow, cShadow[0], cShadow[1], cShadow[2]);
           gl.uniform3f(compiled.locColorMid, cMid[0], cMid[1], cMid[2]);
           gl.uniform3f(compiled.locColorHighlight, cHigh[0], cHigh[1], cHigh[2]);
@@ -1578,6 +1582,13 @@ export const FractalCanvas = forwardRef<FractalCanvasHandle, FractalCanvasProps>
 
             if (isDrift) {
               driftTimeRef.current += dt;
+            }
+
+            if (propsRef.current.environment.patinaTimelapseSpeed > 0) {
+              const speedRates: Record<number, number> = {1: 0.015, 5: 0.065, 20: 0.22};
+              const rate = speedRates[propsRef.current.environment.patinaTimelapseSpeed] ?? 0.05;
+              const nextP = ((propsRef.current.environment.patina ?? 0) + rate * realDt) % 1.0;
+              propsRef.current.environment.patina = nextP;
             }
 
             // Smooth follow-focus lens rack when shifting between two locked focal planes;
