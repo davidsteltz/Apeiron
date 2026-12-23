@@ -97,6 +97,16 @@ body,
     inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
+.gallery-glass-bar {
+  background-color: rgba(9, 12, 19, 0.58);
+  -webkit-backdrop-filter: blur(18px) saturate(1.2);
+  backdrop-filter: blur(18px) saturate(1.2);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 12px 32px rgba(0, 0, 0, 0.44),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
 /* Slow, meditative variable-font breath: gently expands wider & thinner on inhale, gathers firmer on exhale */
 @keyframes apeiron-breathe {
   0%,

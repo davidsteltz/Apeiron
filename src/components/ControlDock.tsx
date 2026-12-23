@@ -124,7 +124,7 @@ export function ControlDock({
   const chromeOpacityClass = galleryMode
     ? 'opacity-0 pointer-events-none'
     : collapsed && autoQuiet
-      ? 'opacity-28 hover:opacity-100 focus-within:opacity-100'
+      ? 'opacity-55 hover:opacity-100 focus-within:opacity-100'
       : 'opacity-100';
 
   return (
@@ -875,12 +875,12 @@ export function ControlDock({
             </section>
           )}
 
-          {/* Slim, Airy Borderless Whisper Navigation Strip */}
+          {/* Compact Frosted Smoked-Glass Whisper Navigation Bar */}
           {!galleryMode && (
             <nav
               role="tablist"
               aria-label="Control categories"
-              className="pointer-events-auto flex items-center gap-5 sm:gap-7 px-3 py-1.5 hud-text-shadow"
+              className="pointer-events-auto flex items-center gap-5 sm:gap-7 rounded-md gallery-glass-bar px-5 sm:px-6 py-1.5"
             >
               {DOCK_TABS.map((tab) => {
                 const active = !collapsed && activeTab === tab.id;
@@ -891,20 +891,20 @@ export function ControlDock({
                     role="tab"
                     aria-selected={active}
                     onClick={() => handleTabClick(tab.id)}
-                    className={`relative py-1.5 text-xs tracking-[0.04em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-4 ${
+                    className={`relative py-1.5 text-[12.5px] sm:text-[13px] font-medium tracking-[0.035em] transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-4 ${
                       active
-                        ? 'text-[#f4f6fa] font-medium'
-                        : 'text-[#c2ccdc]/85 hover:text-[#f4f6fa]'
+                        ? 'text-white'
+                        : 'text-[#e2e8f4]/90 hover:text-white'
                     }`}
                     style={{outlineColor: accentHex}}
                   >
                     <span>{tab.label}</span>
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-0 bottom-0 h-px transition-all duration-200"
+                      className="absolute inset-x-0 bottom-0 h-[1.5px] transition-all duration-200"
                       style={{
                         backgroundColor: accentHex,
-                        opacity: active ? 0.95 : 0,
+                        opacity: active ? 1 : 0,
                         transform: active ? 'scaleX(1)' : 'scaleX(0.3)',
                       }}
                     />

@@ -208,7 +208,7 @@ export function TitleOverlay({
       </div>
 
       {/* Single quiet borderless control whisper + anthology imprint in bottom safe margin */}
-      <footer className="flex items-baseline justify-between gap-6 px-7 sm:px-14 lg:px-20 pb-7 pointer-events-none hud-text-shadow">
+      <footer className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1.5 px-7 sm:px-14 lg:px-20 pb-7 pointer-events-none hud-text-shadow">
         <p className="text-[11px] text-[#9aa6bc] tracking-[0.02em] font-mono-tabular truncate">
           {gamepadConnected
             ? 'L-Stick Fly · R-Stick Look · LT / RT Dive & Rise · A or Start Explore'
@@ -216,8 +216,17 @@ export function TitleOverlay({
               ? 'Drag Look · Pinch Fly · Two-Finger Pan · Tap Explore'
               : 'WASD Fly · Drag Look · Scroll Glide · Click Surface Focus · Enter Start'}
         </p>
-        <span className="hidden sm:inline text-[11px] text-[#9aa6bc]/85 tracking-[0.06em] font-mono-tabular shrink-0">
-          fractalfold.art
+        <span className="pointer-events-auto text-[11px] text-[#9aa6bc]/85 tracking-[0.04em] font-mono-tabular shrink-0">
+          fractalfold.art by{' '}
+          <a
+            href="https://steltzdesign.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-[#b8c3d6] underline decoration-white/25 underline-offset-3 hover:text-[#f4f6fa] hover:decoration-white/60 transition-colors duration-150 focus-visible:outline-1 focus-visible:outline-offset-3"
+            style={{outlineColor: accentHex}}
+          >
+            Steltz Design
+          </a>
         </span>
       </footer>
     </div>
